@@ -1,0 +1,17 @@
+{
+  "crate-files": [["files", { "glob": "**", "crate": "render" }]],
+  "exported-functions": [["files", "src/**"], ["declarations", { "kind": "function", "exported": true }]],
+  "enum-variants": [["files", "crates/bus/**"], ["declarations", { "name": "Kind" }], ["members"]],
+  "module-path": [["files", "crates/render/**"], ["where", { "modulePathPrefix": "crate::gpu" }], ["declarations"]],
+  "unsafe-blocks": [["files", { "glob": "**", "crate": "render" }], ["sites", { "kind": "unsafe" }]],
+  "ignored-tests": [["files", "crates/**"], ["sites", { "kind": "ignored-test" }]],
+  "string-literals": [["files", "crates/**"], ["sites", { "kind": "literal", "textIncludes": "ready" }]],
+  "callers": [["files", "src/**"], ["sites", { "kind": "call", "target": { "name": "totalArea" } }], ["container"]],
+  "call-sources": [["files", "src/**"], ["declarations", { "name": "writeRecord" }], ["sources", { "kind": "calls" }]],
+  "runtime-closure": [["files", "src/main.ts"], ["reachable", { "typeOnly": false }]],
+  "implements": [["files", "src/**"], ["declarations", { "name": "Circle" }], ["heritage", "implements"]],
+  "crate-dependencies": [["packages", { "kind": "crate", "name": "render" }], ["dependencies"]],
+  "cargo-lints": [["extensions", { "kind": "cargo-lint" }]],
+  "yaml-keys": [["files", "config/**"], ["declarations", { "name": "timeout" }]],
+  "manifests": [["repositoryFiles", "**/Cargo.toml"]]
+}

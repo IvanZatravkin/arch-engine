@@ -1,0 +1,20 @@
+[package]
+name = "render"
+version = "0.1.0"
+
+[dependencies]
+base-alias = { package = "base", path = "../base", optional = true }
+inherited = { workspace = true }
+serde = "1"
+
+[dev-dependencies]
+base = { path = "../base" }
+
+[build-dependencies]
+base-build = { package = "base", path = "../base" }
+
+[target.'cfg(unix)'.dependencies]
+base-target = { package = "base", path = "../base" }
+
+[features]
+extras = ["dep:base-alias"]

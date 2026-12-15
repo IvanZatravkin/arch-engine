@@ -1,0 +1,1 @@
+{"v":1,"steps":[["extensions",{"kind":"cpu-profile-by-function"}],["join","declaration"],["orderBy",{"attr":"selfUs","direction":"desc"}],["limit",10],["sources",{"kind":"calls"}]]}

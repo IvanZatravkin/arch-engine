@@ -1,0 +1,6 @@
+[package]
+name = "pipeline_rs"
+version = "0.1.0"
+
+[dependencies]
+core_bus = { path = "../core_bus" }

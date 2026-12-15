@@ -1,0 +1,5 @@
+stages:
+  - name: decode
+    timeout: 5
+  - name: encode
+    timeout: 30

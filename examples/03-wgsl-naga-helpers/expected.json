@@ -1,0 +1,67 @@
+{
+  "nagaIr": {
+    "functionsChecked": [
+      {
+        "name": "passthrough",
+        "isTrivial": true,
+        "canonicalKind": "naga-ir",
+        "canonicalVersion": "30.0.2",
+        "helperEquivalenceVersion": "naga-30.0.2-v1"
+      },
+      {
+        "name": "scale_alpha",
+        "isTrivial": false,
+        "canonicalKind": "naga-ir",
+        "canonicalVersion": "30.0.2",
+        "helperEquivalenceVersion": "naga-30.0.2-v1"
+      },
+      {
+        "name": "double_bias",
+        "isTrivial": false,
+        "canonicalKind": "naga-ir",
+        "canonicalVersion": "30.0.2",
+        "helperEquivalenceVersion": "naga-30.0.2-v1"
+      },
+      {
+        "name": "soften",
+        "isTrivial": false,
+        "canonicalKind": "naga-ir",
+        "canonicalVersion": "30.0.2",
+        "helperEquivalenceVersion": "naga-30.0.2-v1"
+      }
+    ],
+    "trivialHelpers": [
+      "passthrough"
+    ],
+    "duplicateHelpers": [
+      [
+        "double_bias",
+        "scale_alpha"
+      ]
+    ]
+  },
+  "missingIrFailsClosed": {
+    "trivialExpectZero": {
+      "ok": false,
+      "count": 0,
+      "limits": [
+        {
+          "kind": "not-collected",
+          "provider": "wgsl",
+          "detail": "Naga IR 30.0.2 did not provide a unique structural form for only"
+        }
+      ]
+    },
+    "canonicalExpectZero": {
+      "ok": false,
+      "count": 0,
+      "limits": [
+        {
+          "kind": "not-collected",
+          "provider": "wgsl",
+          "detail": "Naga IR 30.0.2 did not provide a unique structural form for only"
+        }
+      ]
+    }
+  }
+}

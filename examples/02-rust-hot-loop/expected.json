@@ -1,0 +1,68 @@
+{
+  "hotLoop": {
+    "flag": "ok",
+    "failures": [
+      "rust-hot-loop-create-pipeline: 1 new finding(s)"
+    ],
+    "observedCalls": [
+      {
+        "line": 9,
+        "text": "device.create_pipeline",
+        "enclosingFn": "init_scene",
+        "inLoop": true
+      },
+      {
+        "line": 14,
+        "text": "device.create_pipeline",
+        "enclosingFn": "draw_header",
+        "inLoop": false
+      },
+      {
+        "line": 19,
+        "text": "device.create_pipeline",
+        "enclosingFn": "draw_frame",
+        "inLoop": true
+      }
+    ],
+    "findings": [
+      {
+        "file": "src/lib.rs",
+        "line": 19,
+        "what": "device.create_pipeline inside loop of draw_frame"
+      }
+    ]
+  },
+  "aliasedCallLimit": {
+    "syntacticMatches": 0,
+    "observedLoopCallsInDraw": [
+      {
+        "line": 10,
+        "text": "build",
+        "enclosingFn": "draw_aliased",
+        "inLoop": true
+      }
+    ],
+    "resolvedExpectZero": {
+      "ok": false,
+      "count": 0,
+      "limits": [
+        {
+          "kind": "not-collected",
+          "provider": "rust",
+          "detail": "rust collects no relation:calls facts (step 2, sites({\"kind\":\"call\",\"target\":{\"name\":\"create_pipeline\"}})), so an empty answer would not mean none exist"
+        }
+      ]
+    },
+    "gateWithFailOnIncomplete": {
+      "flag": "incomplete",
+      "incomplete": {
+        "evidence": true,
+        "scope": false,
+        "target": false
+      },
+      "failures": [
+        "rust-resolved-call-check: target or evidence is incomplete"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "parser": "naga",
+  "version": "30.0.2",
+  "license": "MIT OR Apache-2.0",
+  "bundledDependencyLicenses": [
+    "(MIT OR Apache-2.0) AND Unicode-3.0",
+    "Zlib",
+    "Unlicense OR MIT",
+    "BSD-2-Clause OR Apache-2.0 OR MIT"
+  ],
+  "features": ["wgsl-in", "serialize"],
+  "wesl": { "version": "0.6.0", "license": "MIT OR Apache-2.0", "resolver": "VirtualResolver" },
+  "bridge": "naga-bridge",
+  "target": "wasm32-unknown-unknown",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "helperEquivalenceVersion": "naga-30.0.2-v1",
+  "canonicalForm": {
+    "kind": "naga-ir",
+    "version": "30.0.2",
+    "certainty": "structural (IR)"
+  }
+}

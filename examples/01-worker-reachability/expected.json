@@ -1,0 +1,90 @@
+{
+  "transitiveViolation": {
+    "flag": "ok",
+    "population": 1,
+    "minPopulation": 1,
+    "incomplete": {
+      "evidence": false,
+      "scope": false,
+      "target": false
+    },
+    "notCollected": [],
+    "findings": [
+      {
+        "file": "src/dom/canvas.ts",
+        "what": "worker/** transitively reaches src/dom/canvas.ts"
+      }
+    ],
+    "failures": [
+      "worker-no-dom: 1 new finding(s)"
+    ],
+    "coverage": {
+      "modules": {
+        "covered": 3,
+        "reportOnlyOnly": 0,
+        "total": 3
+      },
+      "importEdges": {
+        "covered": 2,
+        "reportOnlyOnly": 0,
+        "total": 2
+      }
+    }
+  },
+  "emptyScope": {
+    "flag": "empty-scope",
+    "population": 0,
+    "minPopulation": 1,
+    "incomplete": {
+      "evidence": false,
+      "scope": false,
+      "target": false
+    },
+    "notCollected": [],
+    "findings": [],
+    "failures": [
+      "worker-no-dom: 0 subject(s), below the declared minimum 1"
+    ],
+    "coverage": {
+      "modules": {
+        "covered": 0,
+        "reportOnlyOnly": 0,
+        "total": 2
+      },
+      "importEdges": {
+        "covered": 0,
+        "reportOnlyOnly": 0,
+        "total": 0
+      }
+    }
+  },
+  "unresolvedImport": {
+    "flag": "incomplete",
+    "population": 1,
+    "minPopulation": 1,
+    "incomplete": {
+      "evidence": true,
+      "scope": false,
+      "target": false
+    },
+    "notCollected": [
+      "import './missing-dom' did not resolve"
+    ],
+    "findings": [],
+    "failures": [
+      "worker-no-dom: target or evidence is incomplete"
+    ],
+    "coverage": {
+      "modules": {
+        "covered": 2,
+        "reportOnlyOnly": 0,
+        "total": 3
+      },
+      "importEdges": {
+        "covered": 1,
+        "reportOnlyOnly": 0,
+        "total": 1
+      }
+    }
+  }
+}

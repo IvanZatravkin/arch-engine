@@ -1,0 +1,18 @@
+import implementation from "../cjs/snapshot/index.js";
+export const SnapshotFileSystem = implementation.SnapshotFileSystem;
+export const VIRTUAL_ROOT = implementation.VIRTUAL_ROOT;
+export const assertCacheDirectoryOutsideRoots = implementation.assertCacheDirectoryOutsideRoots;
+export const captureCpuProfile = implementation.captureCpuProfile;
+export const captureDirectory = implementation.captureDirectory;
+export const captureDirectoryFileSystem = implementation.captureDirectoryFileSystem;
+export const captureGit = implementation.captureGit;
+export const captureGitHistory = implementation.captureGitHistory;
+export const createSnapshot = implementation.createSnapshot;
+export const defaultCapture = implementation.defaultCapture;
+export const defaultExcluded = implementation.defaultExcluded;
+export const diskStoreCache = implementation.diskStoreCache;
+export const installedDependencyTypes = implementation.installedDependencyTypes;
+export const planCapture = implementation.planCapture;
+export const snapshotFromFiles = implementation.snapshotFromFiles;
+export const snapshotLimits = implementation.snapshotLimits;
+export const withCapturedEvidence = implementation.withCapturedEvidence;

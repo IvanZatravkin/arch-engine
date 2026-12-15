@@ -1,0 +1,132 @@
+{
+  "answers": {
+    "crate-files": {
+      "items": [
+        "crates/render/src/gpu.rs:1 gpu.rs",
+        "crates/render/src/lib.rs:1 lib.rs"
+      ],
+      "limits": []
+    },
+    "exported-functions": {
+      "items": [
+        "src/main.ts:4 main",
+        "src/shapes.ts:13 totalArea",
+        "src/store/db.ts:1 writeRecord",
+        "src/ui/panel.ts:3 renderPanel",
+        "src/ui/panel.ts:7 panelTitle"
+      ],
+      "limits": []
+    },
+    "enum-variants": {
+      "items": [
+        "crates/bus/src/lib.rs:2 Frame",
+        "crates/bus/src/lib.rs:3 Audio"
+      ],
+      "limits": []
+    },
+    "module-path": {
+      "items": [
+        "crates/render/src/gpu.rs:1 upload"
+      ],
+      "limits": []
+    },
+    "unsafe-blocks": {
+      "items": [
+        "crates/render/src/gpu.rs:2"
+      ],
+      "limits": []
+    },
+    "ignored-tests": {
+      "items": [
+        "crates/render/src/lib.rs:14"
+      ],
+      "limits": []
+    },
+    "string-literals": {
+      "items": [
+        "crates/render/src/lib.rs:5 render ready"
+      ],
+      "limits": []
+    },
+    "callers": {
+      "items": [
+        "src/ui/panel.ts:3 renderPanel"
+      ],
+      "limits": [
+        "dependency-types-off"
+      ]
+    },
+    "call-sources": {
+      "items": [
+        "src/main.ts:5 writeRecord"
+      ],
+      "limits": [
+        "dependency-types-off"
+      ]
+    },
+    "runtime-closure": {
+      "items": [
+        "src/shapes.ts:1 shapes.ts",
+        "src/store/db.ts:1 db.ts",
+        "src/ui/panel.ts:1 panel.ts"
+      ],
+      "limits": []
+    },
+    "implements": {
+      "items": [
+        "src/shapes.ts:1 Shape"
+      ],
+      "limits": []
+    },
+    "crate-dependencies": {
+      "items": [
+        "crates/bus/Cargo.toml:2 bus"
+      ],
+      "limits": []
+    },
+    "cargo-lints": {
+      "items": [
+        "Cargo.toml:5 unsafe_code",
+        "crates/render/Cargo.toml:9 unsafe_code"
+      ],
+      "limits": []
+    },
+    "yaml-keys": {
+      "items": [
+        "config/pipeline.yaml:3 timeout",
+        "config/pipeline.yaml:5 timeout"
+      ],
+      "limits": []
+    },
+    "manifests": {
+      "items": [
+        "Cargo.toml:1 Cargo.toml",
+        "crates/bus/Cargo.toml:1 Cargo.toml",
+        "crates/render/Cargo.toml:1 Cargo.toml"
+      ],
+      "limits": []
+    }
+  },
+  "composition": {
+    "alone": {
+      "items": [],
+      "limits": [
+        "parse-error"
+      ]
+    },
+    "composed": {
+      "items": [
+        "shaders/tint.wgsl:1 tint"
+      ],
+      "limits": []
+    }
+  },
+  "requiredAnchor": {
+    "flag": "ok",
+    "failures": [],
+    "renamedFlag": "anchor-missing",
+    "renamedFailures": [
+      "ui-never-reaches-store: anchor 'write' matches 0 items"
+    ]
+  }
+}

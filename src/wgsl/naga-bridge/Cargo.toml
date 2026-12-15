@@ -1,0 +1,16 @@
+[package]
+name = "arch-engine-wgsl-naga-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-ident = "=1.0.27"
+wesl = "=0.6.0"
+wgsl-parse = "=0.6.0"

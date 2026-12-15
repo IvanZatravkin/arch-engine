@@ -1,0 +1,5 @@
+[workspace]
+members = ["crates/bus", "crates/render"]
+
+[workspace.lints.rust]
+unsafe_code = "warn"

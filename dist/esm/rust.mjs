@@ -1,0 +1,10 @@
+import implementation from "../cjs/rust/index.js";
+export const RUST_PARSER_ASSET = implementation.RUST_PARSER_ASSET;
+export const collectRustArchitectureFacts = implementation.collectRustArchitectureFacts;
+export const collectRustParseLimits = implementation.collectRustParseLimits;
+export const createRustArchitectureQuery = implementation.createRustArchitectureQuery;
+export const createRustSourceTreeQuery = implementation.createRustSourceTreeQuery;
+export const createRustSyntaxQuery = implementation.createRustSyntaxQuery;
+export const rustArchitectureFactsKey = implementation.rustArchitectureFactsKey;
+export const rustParserWasmPath = implementation.rustParserWasmPath;
+export const rustSyntaxFactsKey = implementation.rustSyntaxFactsKey;

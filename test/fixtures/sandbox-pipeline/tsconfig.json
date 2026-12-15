@@ -1,0 +1,1 @@
+{ "compilerOptions": { "baseUrl": ".", "module": "CommonJS", "moduleResolution": "Node", "paths": { "@pipeline/bus": ["src/bus/index"] }, "strict": true, "target": "ES2022" }, "include": ["src"] }

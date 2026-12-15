@@ -1,0 +1,31 @@
+{
+  "expectOk": true,
+  "callerSites": [
+    {
+      "location": "src/app/direct.ts:4",
+      "text": "writeDraft"
+    },
+    {
+      "location": "src/app/via-barrel.ts:6",
+      "text": "persistDraft"
+    }
+  ],
+  "enclosingCallers": [
+    "src/app/direct.ts#submitForm",
+    "src/app/via-barrel.ts#autosave"
+  ],
+  "directImporters": [
+    "src/app/direct.ts",
+    "src/core/index.ts"
+  ],
+  "barrelImporters": [
+    "src/app/via-barrel.ts"
+  ],
+  "limits": [
+    {
+      "detail": "installed dependency types are off, so calls into packages stay unresolved",
+      "kind": "dependency-types-off",
+      "provider": "typescript"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false, "declaration": true, "rootDir": "src", "outDir": "dist/cjs", "types": ["node"]
+  },
+  "exclude": ["**/*.test.ts", "**/*.fixture.ts"]
+}
