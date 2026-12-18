@@ -1,49 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.collectCallSite = exports.sameNode = void 0;
+exports.collectCallSite = void 0;
 const support_1 = require("./support");
-const sameNode = (left, right) => left === right ||
-    (left.endPosition !== undefined && right.endPosition !== undefined &&
-        left.startPosition.row === right.startPosition.row && left.startPosition.column === right.startPosition.column &&
-        left.endPosition.row === right.endPosition.row && left.endPosition.column === right.endPosition.column);
-exports.sameNode = sameNode;
-const expressionContainers = new Set([
-    "array_expression", "assignment_expression", "async_block", "await_expression", "binary_expression", "block",
-    "break_expression", "call_expression", "const_block", "continue_expression", "field_expression",
-    "if_expression", "index_expression", "loop_expression", "match_expression", "method_call_expression",
-    "parenthesized_expression", "range_expression", "reference_expression", "return_expression", "try_expression",
-    "tuple_expression", "unary_expression", "unsafe_block", "while_expression", "yield_expression", "compound_assignment_expr", "let_chain",
-]);
-const expressionMacro = (node, parent, grandparent) => {
-    if (parent?.type === "expression_statement") {
-        return ["async_block", "block", "const_block", "unsafe_block"].includes(grandparent?.type ?? "") &&
-            (0, exports.sameNode)(parent.namedChildren[0] ?? node, node);
-    }
-    if (parent?.type === "arguments" || parent?.type === "base_field_initializer")
-        return true;
-    if (parent?.type === "closure_expression") {
-        const body = parent.childForFieldName("body");
-        return body !== null && (0, exports.sameNode)(body, node);
-    }
-    if (parent !== undefined) {
-        const valueFields = {
-            array_type: ["length"], const_item: ["value"], enum_variant: ["value"], field_initializer: ["value"],
-            for_expression: ["value"], let_condition: ["value"], let_declaration: ["value"], match_arm: ["value"],
-            match_pattern: ["condition"], static_item: ["value"], type_cast_expression: ["value"],
-        };
-        const fields = valueFields[parent.type];
-        if (fields !== undefined)
-            return fields.some((field) => {
-                const value = parent.childForFieldName(field);
-                return value !== null && (0, exports.sameNode)(value, node);
-            });
-    }
-    return parent !== undefined && expressionContainers.has(parent.type);
-};
 /** Emits a syntactic call or expression-macro site when `node` represents an invocation. */
 const collectCallSite = (node, parent, grandparent, siteAnchor, outer, current, currentOwner, currentOwnerIdentity, filePath, source, sourceOffset, sites) => {
     if (node.type !== "call_expression" && node.type !== "method_call_expression" &&
-        !(node.type === "macro_invocation" && expressionMacro(node, parent, grandparent)))
+        !(node.type === "macro_invocation" && (0, support_1.expressionMacro)(node, parent, grandparent)))
         return;
     const macro = node.type === "macro_invocation";
     const writtenCallee = macro || node.type === "method_call_expression" ? undefined : node.childForFieldName("function");

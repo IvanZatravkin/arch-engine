@@ -47,4 +47,13 @@ describe("the step list", () => {
     const query = await Promise.resolve(engine.query().files("src/audio/**"));
     expect(query.expect(4).ok).toBe(true);
   });
+
+  it("accepts a non-empty string array in files(...) and rejects empty or non-string arrays", async () => {
+    const engine = await openFixture();
+    const query = engine.query().files(["src/audio/encode.ts", "src/video/encode.ts"]).declarations({ name: "encodeSpectrum" });
+    expect(query.all().items.map(({ location }) => location.file)).toEqual(["src/audio/encode.ts", "src/video/encode.ts"]);
+    expect(engine.fromJSON(query.toString()).all().items).toHaveLength(2);
+    expect(() => parseQuery([["files", []]])).toThrow(QueryError);
+    expect(() => parseQuery([["files", ["src/a.ts", 3]]])).toThrow(QueryError);
+  });
 });

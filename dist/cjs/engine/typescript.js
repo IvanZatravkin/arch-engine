@@ -168,7 +168,7 @@ const typescript = (options) => {
     const configuredExtensions = (0, extensions_1.extensionIds)(extensions);
     const configKey = configuredExtensions === undefined ? undefined : (0, cache_1.canonicalConfigKey)({
         excludedDirectories: skip, excludePaths: excludedPaths, extensions: configuredExtensions,
-        factsVersion: 5, flags, globs, mode: options.mode, name: "typescript-v2", tsconfig: options.tsconfig,
+        factsVersion: 6, flags, globs, mode: options.mode, name: "typescript-v2", tsconfig: options.tsconfig,
     });
     return {
         collect(originalFiles) {

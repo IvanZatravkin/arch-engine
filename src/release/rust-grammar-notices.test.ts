@@ -16,7 +16,7 @@ describe("bundled Rust grammar", () => {
     try {
       mkdirSync(path.join(root, "scripts"), { recursive: true });
       mkdirSync(path.join(root, "src/rust"), { recursive: true });
-      for (const script of ["esm-facades.mjs", "rust-grammar-asset.cjs"]) {
+      for (const script of ["esm-facades.mjs", "rust-grammar-asset.cjs", "tree-sitter-grammar-assets.cjs"]) {
         copyFileSync(path.resolve(__dirname, "../../scripts", script), path.join(root, "scripts", script));
       }
       writeFileSync(path.join(root, "src/rust/tree-sitter-rust.wasm"), "wrong bytes");

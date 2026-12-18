@@ -8,10 +8,11 @@ import { cachedRustParser } from "../rust/syntax";
 import { createRustArchitectureQuery, rustArchitectureFactsKey } from "../rust/architecture";
 import { addRustCargo, addRustSyntax } from "./normalise-rust";
 import { addRustArchitecture } from "./normalise-rust-architecture";
+import { normaliseRustCalls } from "./normalise-rust-calls";
 import { normaliseSourceTree } from "./normalise-source-tree";
 import { collectExtensions, extensionIds, queryOf } from "./extensions";
 import { canonicalConfigKey } from "./cache";
-import type { Limit } from "./schema";
+import type { Limit, Relation } from "./schema";
 import { contextFor, contextFlags, excluded, providerGlobs, sourcesOf, universeOf, type EngineProvider, type ProviderOptions } from "./provider";
 export interface RustModuleKindRule {
   readonly glob: string;
@@ -38,10 +39,11 @@ export const rust = (options: RustProviderOptions): EngineProvider => ({
       kind: moduleKindMatchers.find(({ pattern }) => pattern.test(mod.filePath))?.kind ?? "production",
     }));
     const parser = cachedRustParser(options.parser);
+    try {
     const context = contextFor(files, sourceModules, undefined);
     const cargoAvailable = hasCargoParser();
     const cargo = cargoAvailable ? buildRustCargoFacts(files) : undefined;
-    const crateInputs = cargo?.crates ?? [];
+    const crateInputs = cargo?.crates.map((crate) => ({ ...crate, name: crate.packageName })) ?? [];
     const crateDependencies = cargo?.dependencies ?? [];
     const moduleLimits: { file: string; detail: string; targetFile?: string; kind?: "parse" | "module" | "module-path" }[] = [];
     const useLimits: { file: string; line: number; detail: string }[] = [];
@@ -92,7 +94,7 @@ export const rust = (options: RustProviderOptions): EngineProvider => ({
       ...parseErrors.map((limit, index) => [parseErrorLimits[index]!, [
         "declaration", "imports", "member", "rust:architecture", "rust:module", "rust:module-path",
         "site", "site:literal", "site:test-module", "site:use", "site:type-reference", "site:initializer",
-        "crates", ...(limit.kind === "module" ? ["module"] : []), ...optInFamilies,
+        "relation:calls", "crates", ...(limit.kind === "module" ? ["module"] : []), ...optInFamilies,
       ]] as const),
     ]);
     const sourceLimitScopes = new Map(parsed.limitScopes ?? []);
@@ -106,18 +108,26 @@ export const rust = (options: RustProviderOptions): EngineProvider => ({
       sourceLimitFamilies.set(limit, ["site:use", "rust:use-inline-paths"]);
     }
     const withCargo = addRustCargo(
-      { ...parsed, collected: new Set([...parsed.collected, "rust:module-path", ...optInFamilies]), limitFamilies: sourceLimitFamilies, limitScopes: sourceLimitScopes,
+      { ...parsed, collected: new Set([...parsed.collected, "relation:calls", "rust:module-path", ...optInFamilies]), limitFamilies: sourceLimitFamilies, limitScopes: sourceLimitScopes,
         limits: [...parsed.limits, ...limits], universe: universeOf(files, globs, skip) },
       cargo,
       cargoAvailable,
     );
-    return { catalog, factKeys: queries.map(({ key }) => key), output: collectExtensions(options.extensions ?? [], catalog, withCargo) };
+    const callRelations: Relation[] = [];
+    normaliseRustCalls(sourceTree.rustCallResolutions ?? [], withCargo.entities, callRelations);
+    const withCalls = { ...withCargo, relations: [...withCargo.relations, ...callRelations] };
+    return { catalog, factKeys: queries.map(({ key }) => key), output: collectExtensions(options.extensions ?? [], catalog, withCalls) };
+    } finally {
+      parser.dispose();
+    }
   },
   configKey: options.parserKey === undefined || extensionIds(options.extensions) === undefined ? undefined : canonicalConfigKey({
-    cargo: hasCargoParser(),
+    cargo: hasCargoParser() ? "v2" : false,
+    callResolution: "v2",
     rustArchitecture: "rust-architecture-u6-v2",
     modulePath: "v1",
-    useResolution: "v2",
+    inlineModulePath: "v2",
+    useResolution: "v3",
     rawProdLineCount: options.rawProdLineCount === true,
     inlineUsePaths: options.inlineUsePaths === true ? "v2" : false,
     attributeAnchoredSpans: options.attributeAnchoredSpans === true,

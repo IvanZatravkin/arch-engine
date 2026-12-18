@@ -47,9 +47,9 @@
       "count": 0,
       "limits": [
         {
-          "kind": "not-collected",
+          "kind": "unresolved-call",
           "provider": "rust",
-          "detail": "rust collects no relation:calls facts (step 2, sites({\"kind\":\"call\",\"target\":{\"name\":\"create_pipeline\"}})), so an empty answer would not mean none exist"
+          "detail": "rust refused 1 call site that may reach the target (unresolved 1) at step 2, sites({\"kind\":\"call\",\"target\":{\"name\":\"create_pipeline\"}}): src/lib.rs:10:9 build (unresolved); the count is only a lower bound"
         }
       ]
     },

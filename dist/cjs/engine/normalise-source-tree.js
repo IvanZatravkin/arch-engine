@@ -8,9 +8,11 @@ exports.normaliseSourceTree = void 0;
 const node_path_1 = __importDefault(require("node:path"));
 const schema_1 = require("./schema");
 const normalise_source_tree_uses_1 = require("./normalise-source-tree-uses");
+const normalise_source_tree_literals_1 = require("./normalise-source-tree-literals");
 const siteRelations = {
     call: "calls",
     construct: "constructs",
+    jsx: "jsx",
     reference: "references",
     "type-reference": "type-references",
 };
@@ -32,7 +34,8 @@ const familiesOf = (language, tree) => new Set([
     "module", ...(tree ? ["declaration"] : []), "imports",
     ...(language === "typescript" ? [...(tree ? ["heritage"] : []), "package:external", "site:import"] : []),
     ...(language === "rust" ? ["rust:module", ...(tree?.rustUses === undefined ? [] : ["site:use"])] : []),
-    ...(tree?.symbolRelations === undefined ? [] : ["member", "site", ...Object.keys(siteRelations).map((kind) => `site:${kind}`),
+    ...(tree?.symbolRelations === undefined ? [] : ["member", "site", ...(language === "typescript" ? ["site:literal"] : []),
+        ...Object.keys(siteRelations).map((kind) => `site:${kind}`),
         ...Object.values(siteRelations).map((kind) => `relation:${kind}`)]),
 ]);
 const normaliseSourceTree = (language, tree) => {
@@ -93,9 +96,10 @@ const normaliseSourceTree = (language, tree) => {
         const candidates = byKey.get(keyOf(ref.filePath, ref)) ?? [];
         return candidates.find(({ location }) => ref.line === undefined || (location.line === ref.line && location.column === ref.column)) ?? candidates[0];
     };
+    const ownerOf = (source, filePath) => source.kind === "module" && source.name === "<module>" ? modules.get(filePath) : entityOf(source) ?? modules.get(filePath);
     for (const relation of full?.symbolRelations ?? []) {
         const { evidence, kind, source } = relation;
-        const owner = source.kind === "module" && source.name === "<module>" ? modules.get(evidence.filePath) : entityOf(source) ?? modules.get(evidence.filePath);
+        const owner = ownerOf(source, evidence.filePath);
         const location = spanOf(evidence.filePath, evidence);
         const resolved = relation.target !== undefined;
         const site = {
@@ -115,6 +119,9 @@ const normaliseSourceTree = (language, tree) => {
             ...(relation.external === true ? { external: true } : {}),
             ...(target === undefined ? { toText: relation.target === undefined ? relation.targetText : `${relation.target.filePath}#${relation.target.qualifiedName ?? relation.target.name}` } : { to: target.id }),
         });
+    }
+    if (language === "typescript") {
+        (0, normalise_source_tree_literals_1.normaliseSourceTreeLiterals)(full?.callLiterals ?? [], ownerOf, entities, relations);
     }
     if (language === "rust" && full?.rustUses !== undefined) {
         (0, normalise_source_tree_uses_1.normaliseRustUses)(full.rustUses, modules, entityFor, resolvedCertainty, entities, relations);

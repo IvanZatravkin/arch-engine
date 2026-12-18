@@ -1,6 +1,7 @@
-/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for two-pass resolution. */
+/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for fixpoint resolution. */
 import { type RustSyntaxNode } from "./syntax";
 import type { RustModule } from "./modules";
+import { type RustRawCallPath } from "./call-paths";
 export interface RawUse {
     readonly segments: readonly string[];
     readonly alias?: string;
@@ -36,10 +37,12 @@ export interface ModNode {
     readonly children: Map<string, ModNode>;
     readonly unmodelledChildren: Map<string, string>;
     readonly localDecls: Set<string>;
+    readonly localTypes: Set<string>;
     readonly enumVariants: Map<string, Set<string>>;
     hasGlobReexport: boolean;
     hasItemMacro: boolean;
     readonly rawUses: RawUse[];
+    readonly rawCalls: RustRawCallPath[];
     readonly importedSymbols: Map<string, ImportedSymbol>;
     readonly scopedImportedSymbols: Map<string, Map<string, ImportedSymbol>>;
     readonly reexportedModules: Map<string, ModNode>;

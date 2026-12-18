@@ -1,12 +1,51 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.declarationIdentity = exports.hasUnsafeModifier = exports.familyLimit = exports.visibilityOf = exports.visibilityFromModifier = exports.isNamedFunction = exports.ownName = exports.receiverName = exports.calleeName = exports.namedParts = exports.spanOf = exports.allFamilies = void 0;
+exports.declarationIdentity = exports.hasUnsafeModifier = exports.familyLimit = exports.visibilityOf = exports.visibilityFromModifier = exports.isNamedFunction = exports.ownName = exports.receiverName = exports.calleeName = exports.namedParts = exports.spanOf = exports.expressionMacro = exports.sameNode = exports.allFamilies = void 0;
 /** Purpose: Collect lexical Rust call, unsafe, lint, type-path, member, initializer and ignored-test facts from captured syntax trees. */
 const syntax_1 = require("../syntax");
 exports.allFamilies = [
     "site:call", "site:unsafe", "site:lint-attribute", "site:ignored-test",
     "site:type-reference", "site:initializer", "member", "rust:architecture",
 ];
+const sameNode = (left, right) => left === right ||
+    (left.endPosition !== undefined && right.endPosition !== undefined &&
+        left.startPosition.row === right.startPosition.row && left.startPosition.column === right.startPosition.column &&
+        left.endPosition.row === right.endPosition.row && left.endPosition.column === right.endPosition.column);
+exports.sameNode = sameNode;
+const expressionContainers = new Set([
+    "array_expression", "assignment_expression", "async_block", "await_expression", "binary_expression", "block",
+    "break_expression", "call_expression", "const_block", "continue_expression", "field_expression",
+    "if_expression", "index_expression", "loop_expression", "match_expression", "method_call_expression",
+    "parenthesized_expression", "range_expression", "reference_expression", "return_expression", "try_expression",
+    "tuple_expression", "unary_expression", "unsafe_block", "while_expression", "yield_expression", "compound_assignment_expr", "let_chain",
+]);
+const expressionMacro = (node, parent, grandparent) => {
+    if (parent?.type === "expression_statement") {
+        return ["async_block", "block", "const_block", "unsafe_block"].includes(grandparent?.type ?? "") &&
+            (0, exports.sameNode)(parent.namedChildren[0] ?? node, node);
+    }
+    if (parent?.type === "arguments" || parent?.type === "base_field_initializer")
+        return true;
+    if (parent?.type === "closure_expression") {
+        const body = parent.childForFieldName("body");
+        return body !== null && (0, exports.sameNode)(body, node);
+    }
+    if (parent !== undefined) {
+        const valueFields = {
+            array_type: ["length"], const_item: ["value"], enum_variant: ["value"], field_initializer: ["value"],
+            for_expression: ["value"], let_condition: ["value"], let_declaration: ["value"], match_arm: ["value"],
+            match_pattern: ["condition"], static_item: ["value"], type_cast_expression: ["value"],
+        };
+        const fields = valueFields[parent.type];
+        if (fields !== undefined)
+            return fields.some((field) => {
+                const value = parent.childForFieldName(field);
+                return value !== null && (0, exports.sameNode)(value, node);
+            });
+    }
+    return parent !== undefined && expressionContainers.has(parent.type);
+};
+exports.expressionMacro = expressionMacro;
 const spanOf = (node, filePath, start = node) => ({
     column: start.startPosition.column + 1,
     endColumn: (node.endPosition?.column ?? node.startPosition.column) + 1,

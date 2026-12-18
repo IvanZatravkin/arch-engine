@@ -1,7 +1,7 @@
 /** Purpose: The `arch-engine query` command: capture a revision or directory, open the engine, print one bounded JSON answer. */
 import fs from "node:fs";
 
-import { QueryError, type Entity, type Query, type Result } from "../engine";
+import { QueryError, parseQuery, type Entity, type Query, type Result } from "../engine";
 
 import { UsageError, nonNegative, parseFlags } from "./args";
 import { EVIDENCE_FLAGS, INPUT_FLAGS, openInput } from "./input";
@@ -41,8 +41,9 @@ export const runQuery = async (argv: readonly string[]): Promise<number> => {
     const expected = nonNegative(flags, "--expect", 0);
     const steps = flags.positional[0];
     const text = steps.startsWith("@") ? fs.readFileSync(steps.slice(1), "utf8") : steps;
-    const { engine } = await openInput(flags);
-    const query = engine.fromJSON(text);
+    const parsedSteps = parseQuery(text);
+    const { engine } = await openInput(flags, parsedSteps);
+    const query = engine.fromJSON(parsedSteps);
     if (modes[0] === "--explain") print(query.explain());
     else if (modes[0] === "--inspect") print(boundedInspect(query.inspect(), limit));
     else if (modes[0] === "--expect") {

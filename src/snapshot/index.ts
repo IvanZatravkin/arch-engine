@@ -8,4 +8,4 @@ export { captureGitHistory, type GitHistoryCapture } from "./git-history";
 export { captureCpuProfile, type CpuProfileCapture, type CpuProfileInput } from "./cpu-profile";
 export { createSnapshot, snapshotFromFiles, snapshotLimits, withCapturedEvidence, VIRTUAL_ROOT } from "./snapshot";
 export type { CaptureDigests, CapturedEvidence, Snapshot, SnapshotIdentity, SnapshotInput, UncapturedEntry, UncapturedReason } from "./snapshot";
-export { assertCacheDirectoryOutsideRoots, diskStoreCache } from "./store-cache";
+export { assertCacheDirectoryOutsideRoots, diskStoreCache, storeCacheFileName } from "./store-cache";

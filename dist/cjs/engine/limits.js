@@ -3,7 +3,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.collectLimits = exports.stepLimits = exports.eligibleFor = void 0;
 const source_globs_1 = require("../core/source-globs");
+const languages_1 = require("../languages");
 const capture_limits_1 = require("./capture-limits");
+const call_limits_1 = require("./call-limits");
 const steps_1 = require("./steps");
 /** The fact family a step needs, when one provider could lack it. */
 const TARGET_FAMILIES = ["relation:calls", "relation:constructs", "relation:references", "relation:type-references"];
@@ -24,7 +26,7 @@ const RUST_OPT_IN_ATTRS = new Map([
 const needsRustModulePath = (arg) => arg?.modulePathPrefix !== undefined || arg?.attrs?.modulePath !== undefined;
 const familyOf = (step, input = [], eligible) => {
     switch (step[0]) {
-        case "files": return [typeof step[1] !== "string" && step[1]?.crate !== undefined ? "crates" : "module"];
+        case "files": return [(0, capture_limits_1.filesStepFilter)(step).crate !== undefined ? "crates" : "module"];
         case "packages": return [step[1]?.kind === undefined ? "package" : `package:${step[1].kind}`];
         case "declarations": return ["declaration"];
         case "extensions": return step[1]?.kind === "git-history-by-file" || step[1]?.kind === "cpu-profile-by-function"
@@ -35,7 +37,7 @@ const familyOf = (step, input = [], eligible) => {
             if (step[1]?.target === undefined)
                 return [site];
             const relations = {
-                call: "relation:calls", construct: "relation:constructs", reference: "relation:references",
+                call: "relation:calls", construct: "relation:constructs", jsx: "relation:jsx", reference: "relation:references",
                 "type-reference": "relation:type-references",
             };
             return [site, ...(step[1]?.kind === "import" || step[1]?.kind === "use" ? ["imports"] :
@@ -110,7 +112,7 @@ const familyProviders = (step) => {
     if (step[0] === "extensions" && step[1]?.kind === "cargo-lint")
         return ["rust"];
     if (step[0] === "sites" && step[1]?.kind === "import")
-        return ["typescript", "wgsl"];
+        return ["typescript", "wgsl", ...(0, languages_1.treeSitterLanguageEntries)().map(({ id }) => id)];
     if (step[0] !== "where")
         return undefined;
     const attrs = step[1]?.attrs ?? {};
@@ -152,20 +154,21 @@ const eligibleFor = (store, step, input, previous) => {
             (previous.entityProviders.has(provider) || [...(store.universe.get(provider) ?? [])].some((file) => previous.paths.has(file)) ||
                 (previous.entityProviders.size === 0 && previous.paths.size === 0)));
     }
-    if (step[0] === "files" && typeof step[1] !== "string" && step[1]?.crate !== undefined)
+    const filesFilter = step[0] === "files" ? (0, capture_limits_1.filesStepFilter)(step) : undefined;
+    if (filesFilter?.crate !== undefined)
         return store.providers.filter((provider) => provider === "rust");
     if (step[0] === "dependencies")
         return store.providers.filter((provider) => provider === "rust");
     const providers = store.providers.filter(eligibleOwner);
     const scopedOwners = owners !== undefined && providers.some((provider) => owners.includes(provider)) ? owners : undefined;
-    const glob = step[0] === "files" ? (typeof step[1] === "string" ? step[1] : step[1]?.glob) : undefined;
-    if (glob === undefined)
+    if (filesFilter?.globs === undefined)
         return providers.filter((provider) => scopedOwners === undefined || scopedOwners.includes(provider));
-    const pattern = (0, source_globs_1.globRegex)(glob);
-    return providers.filter((provider) => (scopedOwners === undefined || scopedOwners.includes(provider)) && (store.universe.get(provider)?.some((file) => pattern.test(file)) ||
+    const patterns = filesFilter.globs.map(source_globs_1.globRegex);
+    return providers.filter((provider) => (scopedOwners === undefined || scopedOwners.includes(provider)) && (store.universe.get(provider)?.some((file) => patterns.some((pattern) => pattern.test(file))) ||
         store.limits.some((limit) => limit.pathKind === "directory" && limit.location !== undefined &&
-            (0, capture_limits_1.couldContainMatchingSource)(store, limit.location.file, provider, (file) => pattern.test(file), glob)) ||
-        (store.universe.get(provider)?.length === 0 && !store.collected.get(provider)?.has("module") && (0, capture_limits_1.providerCouldMatchGlob)(store, provider, glob))));
+            (0, capture_limits_1.couldContainMatchingSource)(store, limit.location.file, provider, (file) => patterns.some((pattern) => pattern.test(file)), filesFilter.globs)) ||
+        (store.universe.get(provider)?.length === 0 && !store.collected.get(provider)?.has("module") &&
+            filesFilter.globs.some((glob) => (0, capture_limits_1.providerCouldMatchGlob)(store, provider, glob)))));
 };
 exports.eligibleFor = eligibleFor;
 const uncollected = (store, step, index, eligible, input) => eligible.flatMap((provider) => {
@@ -244,6 +247,7 @@ const stepLimits = (store, step, index, eligible, input, output, selection) => {
     limits.push(...(0, capture_limits_1.captureLimitsForStep)(store, step, index, eligible, familyOf(step, input ?? [], eligible)));
     limits.push(...extensionLimits(store, step, eligible, input ?? [], output, selection));
     limits.push(...boundaryLimits(store, step, input ?? [], output));
+    limits.push(...(0, call_limits_1.refusedCallLimits)(store, step, index, eligible, input, output));
     return limits;
 };
 exports.stepLimits = stepLimits;

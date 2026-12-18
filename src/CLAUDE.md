@@ -5,15 +5,17 @@ Unified code-query engine, language providers, snapshot capture, rule gate, and 
 - `snapshot`: Capture directories, Git revisions, or in-memory files into immutable `SnapshotFileSystem` inputs.
 - `core`: Generic rule contract (`finding`, `ArchitectureRule`), legacy `runArchitecture`, glob matching, TOML loader.
 - `querying` (`package-surface`, `style`): TypeScript `ts-morph` project loading, fact catalog, AST/symbol/value-flow/style queries.
-- `go`, `python`, `rust` (`architecture`), `wgsl` (`naga-bridge`, `naga-bridge/src`), `yaml`: Language-specific fact collectors and parsers.
+- `languages`: Supported language registry and collector capabilities.
+- `tree-sitter`: Shared grammar runtime, query tables, and Tree-sitter language collectors.
+- `rust` (`architecture`), `wgsl` (`naga-bridge`, `naga-bridge/src`), `yaml`: Language-specific fact collectors and parsers.
 - `engine`: Normalises provider outputs into one `Store`, evaluates `Query` JSON/builder pipelines, manages caching and limits.
 - `gate`: Scoped-rule runner (`runGate`), baseline matching, graph coverage, and census formatting.
 - `rules`, `reporting`: Opt-in architecture rules (`fileLinesFindings`, `hierarchyFindings`, `runRustArchitecture`) and finding formatter.
 - `cli`, `compat`, `testing`, `release`: `arch-engine` CLI binary, collector-era `./compat` facade, test fixture/solver harness, release tests.
 
 ## Entry points
-- Data flow: host input -> `snapshot` -> language collectors (`querying`, `go`, `python`, `rust`, `wgsl`, `yaml`) -> `engine` (`Store` + `Query`) -> `gate` / `rules` / `reporting` -> `cli`.
-- Package exports in `package.json`: `bin` `arch-engine` (`cli/main.ts`) and subpaths `./{compat,core,engine,gate,go,python,querying,reporting,rust,rules,snapshot,testing,wgsl}`.
+- Data flow: host input -> `snapshot` -> language collectors (`querying`, `tree-sitter`, `rust`, `wgsl`, `yaml`) -> `engine` (`Store` + `Query`) -> `gate` / `rules` / `reporting` -> `cli`.
+- Package exports in `package.json`: `bin` `arch-engine` (`cli/main.ts`) and subpaths `./{compat,core,engine,gate,querying,reporting,rust,rules,snapshot,testing,wgsl}`.
 
 ## Must not import
 - Every `.ts` file: no `**/rules/**`, no closed-source scope, max 300 lines.

@@ -1,13 +1,20 @@
 /** Purpose: Select the source files a config's globs name, from the snapshot's file list. */
 import path from "node:path";
 
+import { LANGUAGE_REGISTRY, getLanguage } from "../languages";
 import type { SnapshotFileSystem } from "../snapshot";
 
 const escapeRegex = (value: string): string => value.replace(/[|\\{}()[\]^$+?.]/gu, "\\$&");
+// TypeScript extensions stay case-sensitive for ts-morph compatibility; all other registered extensions match case-insensitively.
+const caseInsensitiveExtensions = new Set(
+  LANGUAGE_REGISTRY.filter((entry) => entry.collector !== "typescript")
+    .flatMap((entry) => entry.extensions.map((ext) => ext.slice(1).toLowerCase())),
+);
 
 export const globRegex = (pattern: string): RegExp => {
-  // Shader extensions are case-insensitive in source globs. Keep directory and stem identity exact.
-  const shaderSuffix = (ext: string): string => /^w[ge]sl$/iu.test(ext)
+  const hasWildcard = /[*?{]/u.test(pattern);
+  // Non-TypeScript registered extensions are case-insensitive in wildcard globs; literal paths match exact case.
+  const extensionSuffix = (ext: string): string => hasWildcard && caseInsensitiveExtensions.has(ext.toLowerCase())
     ? ext.replace(/[a-z]/giu, (letter) => `[${letter.toLowerCase()}${letter.toUpperCase()}]`) : escapeRegex(ext);
   let expression = "^";
   for (let index = 0; index < pattern.length;) {
@@ -32,14 +39,14 @@ export const globRegex = (pattern: string): RegExp => {
       index += 1;
       continue;
     }
-    if (character === "." && /^w[ge]sl$/iu.test(pattern.slice(index + 1))) {
-      expression += "\\." + shaderSuffix(pattern.slice(index + 1));
+    if (hasWildcard && character === "." && caseInsensitiveExtensions.has(pattern.slice(index + 1).toLowerCase())) {
+      expression += "\\." + extensionSuffix(pattern.slice(index + 1));
       break;
     }
     if (character === "{") {
       const end = pattern.indexOf("}", index);
       if (end < 0) throw new Error(`Invalid source glob: ${pattern}`);
-      const literal = pattern[index - 1] === "." && end === pattern.length - 1 ? shaderSuffix : escapeRegex;
+      const literal = pattern[index - 1] === "." && end === pattern.length - 1 ? extensionSuffix : escapeRegex;
       const choices = pattern.slice(index + 1, end).split(",").map(literal).join("|");
       expression += `(?:${choices})`;
       index = end + 1;
@@ -51,9 +58,9 @@ export const globRegex = (pattern: string): RegExp => {
   return new RegExp(`${expression}$`, "u");
 };
 
-export const SOURCE_GLOB = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
+export const SOURCE_GLOB = getLanguage("typescript")!.sourceGlobs[0]!;
 const sourcePattern = globRegex(SOURCE_GLOB);
-export const isSourceFile = (filePath: string): boolean => sourcePattern.test(filePath) && !filePath.endsWith(".d.ts");
+export const isSourceFile = (filePath: string): boolean => sourcePattern.test(filePath) && !/\.d\.[cm]?ts$/u.test(filePath);
 
 /** The directory a walk would start from: the literal prefix, or the nearest existing ancestor of it. */
 const walkRoot = (files: SnapshotFileSystem, pattern: string): string => {

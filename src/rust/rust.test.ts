@@ -249,4 +249,19 @@ describe("Rust source-tree query in a run", () => {
       expect(useLimits.map(({ file, line }) => [file, line])).toEqual([["src/lib.rs", 3]]);
     });
   });
+
+  it("follows #[path] attributes on inline mod blocks including nested overrides", () => {
+    withRustFixture({
+      "src/lib.rs": "#[path = \"shared\"]\npub mod shared { pub mod leaf; }\npub mod sub;\nuse crate::shared::leaf::Leaf;\nuse crate::sub::Deep;",
+      "src/shared/leaf.rs": "pub struct Leaf;",
+      "src/sub.rs": "#[path = \"custom_dir\"]\npub mod nested { #[path = \"../alt/deep.rs\"] pub mod inner; }\npub use nested::inner::Deep;",
+      "src/alt/deep.rs": "pub struct Deep;",
+    }, (context) => {
+      expect(treeModel(context).moduleEdges.toArray().map(({ consumer, target }) => [consumer, target])).toEqual([
+        ["src/lib.rs", "src/shared/leaf.rs"],
+        ["src/lib.rs", "src/sub.rs"],
+        ["src/sub.rs", "src/alt/deep.rs"],
+      ]);
+    });
+  });
 });

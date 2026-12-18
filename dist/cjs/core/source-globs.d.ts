@@ -1,6 +1,6 @@
 import type { SnapshotFileSystem } from "../snapshot";
 export declare const globRegex: (pattern: string) => RegExp;
-export declare const SOURCE_GLOB = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
+export declare const SOURCE_GLOB: string;
 export declare const isSourceFile: (filePath: string) => boolean;
 /** A directory is excluded when it is, or lies under, one of the config's excluded directories. */
 export declare const isExcludedDirectory: (directory: string, excludedDirectories: readonly string[]) => boolean;

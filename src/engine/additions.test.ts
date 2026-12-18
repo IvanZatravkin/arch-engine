@@ -29,9 +29,9 @@ describe("expect", () => {
     expect(engine.query().files("src/gpu/**").sites({ kind: "call" }).expect(0).ok).toBe(true);
     const rustCalls = engine.query().files("crates/render/src/audio.rs").sites({ kind: "call" }).expect(2);
     expect([rustCalls.count, rustCalls.ok]).toEqual([2, true]);
-    const targetFiltered = engine.query().files("crates/render/src/audio.rs").sites({ kind: "call", target: { name: "begin_render_pass" } }).expect(0);
+    const targetFiltered = engine.query().files("crates/render/src/audio.rs").sites({ kind: "call", target: { name: "begin_render_pass" } }).expect(1);
     expect([targetFiltered.count, targetFiltered.ok, targetFiltered.limits.filter(({ kind }) => kind === "not-collected").map(({ provider }) => provider)])
-      .toEqual([0, false, ["rust"]]);
+      .toEqual([1, true, []]);
   });
 
   it("keeps missing source files uncertain inside their file scope", () => {
@@ -146,8 +146,8 @@ describe("limits a missing family leaves", () => {
     expect(rustFiles.all().limits.map(({ kind, provider }) => [kind, provider])).toContainEqual(["not-collected", "rust"]);
   });
 
-  it("fails a global one() when an eligible provider did not collect the family", () => {
-    expect(() => engine.query().sites({ kind: "call", target: { name: "beginRenderPass" } }).one()).toThrow(/no relation:calls facts/u);
+  it("keeps global call uniqueness uncertain while Rust source files contain gaps", () => {
+    expect(() => engine.query().sites({ kind: "call", target: { name: "beginRenderPass" } }).one()).toThrow(/Rust syntax recovery/u);
     expect(engine.query().sites({ kind: "call" }).all().items.filter(({ provider }) => provider === "rust")).toHaveLength(4);
     expect(engine.query().sites().all().limits).toContainEqual(expect.objectContaining({
       detail: expect.stringContaining("rust collects no site facts"), kind: "not-collected", provider: "rust",

@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { parse } = require("yaml");
 const { readPinnedRustGrammar, rustGrammarSource, rustGrammarShipped, rustGrammarSha256 } = require("./rust-grammar-asset.cjs");
+const { TREE_SITTER_GRAMMAR_ASSETS, shippedGrammarDir, verifyTreeSitterGrammarAssets } = require("./tree-sitter-grammar-assets.cjs");
 
 const PLACEHOLDER_PATTERN = /<\s*(?:copyright\s+holder|package\s+name|repo\s+url|license)\s*>/i;
 const UNUSABLE_LICENSE_PATTERN = /^(unknown|unlicensed|see\s+license\s+in|file:)/i;
@@ -316,6 +317,18 @@ const generate = (root, run = execFileSync) => {
     "- Copyright (c) 2017 Maxim Sokolov. The MIT permission notice is included in [LICENSE](LICENSE).", "",
     `Bundled asset: \`${rustGrammarShipped}\` ([upstream WASM](https://github.com/tree-sitter/tree-sitter-rust/releases/download/v0.24.2/tree-sitter-rust.wasm), SHA-256 \`${rustGrammarSha256}\`).`, "");
 
+  verifyTreeSitterGrammarAssets(root);
+  sections.push("## Bundled tree-sitter grammars", "");
+  for (const asset of TREE_SITTER_GRAMMAR_ASSETS) {
+    sections.push(
+      `- \`${asset.packageName}@${asset.version}\` — ${asset.licence} ([source](${asset.upstreamUrl}))`,
+      `- Upstream release: [${asset.upstreamTag}](${asset.upstreamUrl}/releases/tag/${asset.upstreamTag}).`,
+      `- ${asset.copyright}. Full ${asset.licence} notice: [${asset.licenseFile}](${shippedGrammarDir}/${asset.licenseFile}).`,
+      `- Bundled asset: \`${shippedGrammarDir}/${asset.wasmFile}\` ([upstream WASM](${asset.wasmUrl}), SHA-256 \`${asset.sha256}\`).`,
+      "",
+    );
+  }
+
   const common = runtimeEntries.find(({ name }) => name === "@ts-morph/common");
   if (common) {
     if (!common.packagePath) throw new Error("Cannot locate the @ts-morph/common package containing bundled TypeScript");
@@ -376,4 +389,4 @@ if (require.main === module) {
   if (process.argv.includes("--stdout")) process.stdout.write(output);
 }
 
-module.exports = { generate, verifyRustGrammarAsset, writeNotices };
+module.exports = { generate, verifyRustGrammarAsset, verifyTreeSitterGrammarAssets, writeNotices };

@@ -97,15 +97,19 @@ describe("navigation matrix, Rust", () => {
     expect(engine.query().files(audioRs).declarations({ name: "encode_spectrum" }).sites({ kind: "literal" }).all().items).toHaveLength(1);
   });
 
-  it("R3: written call sites are collected while call-target traversal remains a limit", () => {
+  it("R3: written call sites resolve through the Rust call graph", () => {
     const query = engine.query().files(audioRs).sites({ kind: "call" });
     const result = query.all();
     expect(result.items.map(({ text, location }) => [text, location.line])).toEqual([["begin_render_pass", 10], ["frames.len", 10]]);
     expect(result.limits.filter(({ kind, provider }) => kind === "not-collected" && provider === "rust")).toEqual([]);
-    const targets = query.targets({ kind: "calls" }).expect(0);
-    expect([targets.count, targets.ok, targets.limits.filter(({ kind }) => kind === "not-collected").map(({ provider }) => provider)])
-      .toEqual([0, false, ["rust"]]);
-    expect(fail(() => query.targets({ kind: "calls" }).one()).code).toBe("not-collected");
+    const namedTargets = engine.query().files(audioRs).sites({ kind: "call", text: "begin_render_pass" }).targets({ kind: "calls" }).expect(1);
+    const allTargets = query.targets({ kind: "calls" }).expect(1);
+    const relevantLimits = (limits: typeof namedTargets.limits) =>
+      limits.filter(({ kind }) => kind === "not-collected" || kind === "unresolved-call").map(({ kind }) => kind);
+    expect([namedTargets.count, namedTargets.ok, relevantLimits(namedTargets.limits)]).toEqual([1, true, []]);
+    expect([allTargets.count, allTargets.ok, relevantLimits(allTargets.limits)]).toEqual([1, false, ["unresolved-call"]]);
+    expect(engine.query().files(audioRs).sites({ kind: "call", text: "begin_render_pass" }).targets({ kind: "calls" }).one().name)
+      .toBe("begin_render_pass");
   });
 
   it("R4: the use on line 1 reaches gpu.rs", () => {

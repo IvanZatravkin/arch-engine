@@ -1,0 +1,22 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.grammarWasmPath = exports.getTreeSitterTable = exports.TREE_SITTER_TABLES = exports.RUBY_TREE_SITTER_TABLE = exports.PYTHON_TREE_SITTER_TABLE = exports.GO_TREE_SITTER_TABLE = exports.loadTreeSitterLanguage = exports.clearTreeSitterRuntimeCache = exports.treeSitterFactsKey = exports.createTreeSitterProvider = exports.normaliseTreeSitter = exports.collectTreeSitterFile = void 0;
+/** Purpose: Public entry point for the shared table-driven tree-sitter layer. */
+var collect_1 = require("./collect");
+Object.defineProperty(exports, "collectTreeSitterFile", { enumerable: true, get: function () { return collect_1.collectTreeSitterFile; } });
+var normalise_1 = require("./normalise");
+Object.defineProperty(exports, "normaliseTreeSitter", { enumerable: true, get: function () { return normalise_1.normaliseTreeSitter; } });
+var provider_1 = require("./provider");
+Object.defineProperty(exports, "createTreeSitterProvider", { enumerable: true, get: function () { return provider_1.createTreeSitterProvider; } });
+Object.defineProperty(exports, "treeSitterFactsKey", { enumerable: true, get: function () { return provider_1.treeSitterFactsKey; } });
+var runtime_1 = require("./runtime");
+Object.defineProperty(exports, "clearTreeSitterRuntimeCache", { enumerable: true, get: function () { return runtime_1.clearTreeSitterRuntimeCache; } });
+Object.defineProperty(exports, "loadTreeSitterLanguage", { enumerable: true, get: function () { return runtime_1.loadTreeSitterLanguage; } });
+var tables_1 = require("./tables");
+Object.defineProperty(exports, "GO_TREE_SITTER_TABLE", { enumerable: true, get: function () { return tables_1.GO_TREE_SITTER_TABLE; } });
+Object.defineProperty(exports, "PYTHON_TREE_SITTER_TABLE", { enumerable: true, get: function () { return tables_1.PYTHON_TREE_SITTER_TABLE; } });
+Object.defineProperty(exports, "RUBY_TREE_SITTER_TABLE", { enumerable: true, get: function () { return tables_1.RUBY_TREE_SITTER_TABLE; } });
+Object.defineProperty(exports, "TREE_SITTER_TABLES", { enumerable: true, get: function () { return tables_1.TREE_SITTER_TABLES; } });
+Object.defineProperty(exports, "getTreeSitterTable", { enumerable: true, get: function () { return tables_1.getTreeSitterTable; } });
+var wasm_1 = require("./wasm");
+Object.defineProperty(exports, "grammarWasmPath", { enumerable: true, get: function () { return wasm_1.grammarWasmPath; } });

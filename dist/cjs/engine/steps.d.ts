@@ -58,7 +58,7 @@ export interface OrderByArg {
 }
 export type LimitArg = number;
 interface StepArgs {
-    files: string | FilesArg;
+    files: string | readonly string[] | FilesArg;
     repositoryFiles: string;
     declarations: DeclarationsArg;
     packages: PackagesArg;

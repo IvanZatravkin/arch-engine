@@ -6,7 +6,7 @@ Immutable snapshot model, read-only `SnapshotFileSystem`, host capture adapters,
 - `capture.ts`: `defaultCapture`, `defaultExcluded` (binary assets), `excludedDirectory` (`.git`, `node_modules`), tiered `planCapture` byte budgeting.
 - `filesystem.ts`: `SnapshotFileSystem` (`DependencyView`, `FactProvenance`) serving captured files and optional `node_modules` lookups.
 - `directory.ts`, `git.ts`, `dependency-types.ts`: Host source capture and optional installed types. Git history and CPU-profile adapters pin evidence outside the compiler-visible files.
-- `store-cache.ts`: `diskStoreCache` and `assertCacheDirectoryOutsideRoots` for persisting engine stores outside analysed repos.
+- `store-cache.ts`, `store-cache-codec.ts`: `diskStoreCache`, `assertCacheDirectoryOutsideRoots`, and chunked gzip JSON coding for persisting engine stores outside analysed repos (`<key>.json.gz`).
 - `index.ts`: Public barrel.
 - `*.test.ts`: Tests for capture tiers, symlink safety, Git snapshots, inventory limits, and `SnapshotFileSystem`.
 

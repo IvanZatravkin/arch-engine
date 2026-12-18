@@ -171,7 +171,7 @@ export const typescript = (options: TypeScriptProviderOptions): EngineProvider =
   const configuredExtensions = extensionIds(extensions);
   const configKey = configuredExtensions === undefined ? undefined : canonicalConfigKey({
     excludedDirectories: skip, excludePaths: excludedPaths, extensions: configuredExtensions,
-    factsVersion: 5, flags, globs, mode: options.mode, name: "typescript-v2", tsconfig: options.tsconfig,
+    factsVersion: 6, flags, globs, mode: options.mode, name: "typescript-v2", tsconfig: options.tsconfig,
   });
   return {
     collect(originalFiles) {

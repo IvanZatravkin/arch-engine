@@ -3,10 +3,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.diskStoreCache = exports.isJsonValue = exports.assertCacheDirectoryOutsideRoots = void 0;
+exports.storeCacheFileName = exports.diskStoreCache = exports.isJsonValue = exports.assertCacheDirectoryOutsideRoots = void 0;
 /** Purpose: Persist engine store payloads under a caller-given directory outside the analysed repository. */
 const node_fs_1 = __importDefault(require("node:fs"));
 const node_path_1 = __importDefault(require("node:path"));
+const store_cache_codec_1 = require("./store-cache-codec");
 let tempCounter = 0;
 /** Resolve symlinks along the deepest existing ancestor so non-existent child directories cannot mask an in-repo target. */
 const resolveWithAncestor = (targetPath) => {
@@ -72,7 +73,7 @@ const isLimitScopes = (value, limitCount) => Array.isArray(value) && value.every
     (entry[1].subjects === undefined || isStringArray(entry[1].subjects)) &&
     (entry[1].paths === undefined || isStringArray(entry[1].paths)));
 const isValidPayload = (value, expectedKey) => {
-    if (!isRecord(value) || value.v !== 5 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs))
+    if (!isRecord(value) || value.v !== 6 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs))
         return false;
     if (!value.outputs.every((output) => isRecord(output) && typeof output.provider === "string" &&
         Array.isArray(output.entities) && output.entities.every(isRecord) && Array.isArray(output.relations) && output.relations.every(isRecord) &&
@@ -85,18 +86,16 @@ const isValidPayload = (value, expectedKey) => {
     return value.catalogs.every((catalog) => Array.isArray(catalog) && catalog.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && Array.isArray(entry[1]) && entry[1].every((item) => (0, exports.isJsonValue)(item))));
 };
 /**
- * Create a synchronous on-disk `StoreCache` storing `<key>.json` files inside `directory`.
+ * Create a synchronous on-disk `StoreCache` storing `<key>.json.gz` files inside `directory`.
  * Rejects any directory inside `excludeRoots` so caches are never written into the analysed repository.
  */
 const diskStoreCache = (directory, options) => {
     const resolvedDir = (0, exports.assertCacheDirectoryOutsideRoots)(directory, options.excludeRoots);
     return {
         get(key) {
-            const file = node_path_1.default.join(resolvedDir, `${key}.json`);
-            if (!node_fs_1.default.existsSync(file))
-                return undefined;
             try {
-                const parsed = JSON.parse(node_fs_1.default.readFileSync(file, "utf8"));
+                const file = node_path_1.default.join(resolvedDir, (0, exports.storeCacheFileName)(key));
+                const parsed = (0, store_cache_codec_1.readJsonFromGzipBuffer)(node_fs_1.default.readFileSync(file));
                 return isValidPayload(parsed, key) ? parsed : undefined;
             }
             catch {
@@ -105,10 +104,10 @@ const diskStoreCache = (directory, options) => {
         },
         set(key, payload) {
             node_fs_1.default.mkdirSync(resolvedDir, { recursive: true });
-            const target = node_path_1.default.join(resolvedDir, `${key}.json`);
+            const target = node_path_1.default.join(resolvedDir, (0, exports.storeCacheFileName)(key));
             const temp = node_path_1.default.join(resolvedDir, `.${key}.${process.pid}.${tempCounter++}.tmp`);
             try {
-                node_fs_1.default.writeFileSync(temp, JSON.stringify(payload), "utf8");
+                (0, store_cache_codec_1.writeJsonToGzipFile)(temp, payload);
                 node_fs_1.default.renameSync(temp, target);
             }
             catch (error) {
@@ -125,3 +124,5 @@ const diskStoreCache = (directory, options) => {
     };
 };
 exports.diskStoreCache = diskStoreCache;
+const storeCacheFileName = (key) => `${key}.json.gz`;
+exports.storeCacheFileName = storeCacheFileName;

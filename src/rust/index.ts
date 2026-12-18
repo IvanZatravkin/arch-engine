@@ -11,8 +11,13 @@ import { canonicalPath, defineFactKey, sourceTreeFactsKey, type FactQuery, type 
 
 import { moduleAst, syntaxFacts, type RustSyntaxFact } from "./facts";
 import { loadRustModules, resolveRustUses, type RustCrateInput, type RustCrateUseDependency, type RustModule } from "./modules";
-import { parseRust, type RustParser } from "./syntax";
+import { cachedRustParser, withParsedRust, type RustParser } from "./syntax";
 export { RUST_PARSER_ASSET, rustParserWasmPath } from "./wasm";
+export { collectRustCrateTree } from "./crate-tree";
+export type {
+  RustCrateTree, RustTreeAnchor, RustTreeCrate, RustTreeDependency, RustTreeLimit, RustTreeLimitKind,
+  RustTreeModule, RustTreeUse, RustTreeWorkspace,
+} from "./crate-tree";
 export { collectRustArchitectureFacts, createRustArchitectureQuery, rustArchitectureFactsKey } from "./architecture";
 export type { RustArchitectureDeclaration, RustArchitectureFileFacts, RustArchitectureLimit, RustArchitectureSite, RustArchitectureSpan } from "./architecture";
 export type { RustArchitectureOptions } from "./architecture";
@@ -27,9 +32,10 @@ export type {
   RustVisibility,
 } from "./architecture/support";
 export type { RustCrateRootKind, RustUseResolution, RustUseSiteFact } from "../querying/source-tree-facts";
+export type { RustCallResolutionFact } from "./call-resolution";
 
 export { type RustStringLiteralFact, type RustSyntaxFact, type RustTestModuleFact } from "./facts";
-export { type RustParser, type RustSyntaxNode } from "./syntax";
+export { type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
 
 /** Key of the facts read by `createRustSyntaxQuery`. */
 export const rustSyntaxFactsKey = defineFactKey<RustSyntaxFact>("rust-syntax");
@@ -38,10 +44,15 @@ export const collectRustParseLimits = (parser: RustParser, context: import("../q
   context.sourceModules.flatMap(({ filePath }) => {
     const text = context.files.text(filePath);
     if (text === undefined) return [];
-    const root = parser.parse(text)?.rootNode;
-    return root === undefined || root.hasError
-      ? [{ file: filePath, detail: root === undefined ? "Rust parser returned no syntax tree" : "tree-sitter-rust recovered from parse errors; some facts in this file may be missing" }]
-      : [];
+    const parsed = parser.parse(text);
+    try {
+      const root = parsed?.rootNode;
+      return root === undefined || root.hasError
+        ? [{ file: filePath, detail: root === undefined ? "Rust parser returned no syntax tree" : "tree-sitter-rust recovered from parse errors; some facts in this file may be missing" }]
+        : [];
+    } finally {
+      parsed?.delete?.();
+    }
   });
 
 /**
@@ -61,56 +72,62 @@ export const createRustSourceTreeQuery = (
   inlineUsePaths = false,
   attributeAnchoredSpans = false,
 ): FactQuery<SourceTreeFacts> => ({
-  cacheKey: JSON.stringify(["rust-source-tree-u6-v4", inlineUsePaths === true, attributeAnchoredSpans === true]),
+  cacheKey: JSON.stringify(["rust-source-tree-u6-v7", inlineUsePaths === true, attributeAnchoredSpans === true]),
   collect(context) {
-    const loaded = loadRustModules(context, parser, crates, reportModuleLimit);
-    const byFile = new Map<string, RustModule[]>();
-    for (const mod of loaded) {
-      const group = byFile.get(mod.filePath) ?? [];
-      group.push(mod);
-      byFile.set(mod.filePath, group);
-    }
-    const modules = [...byFile.values()].map((group) => {
-      const first = group[0]!;
-      const isCrateRoot = group.some((mod) => mod.isCrateRoot);
-      const crateRootKind = group.find((mod) => mod.crateRootKind !== undefined)?.crateRootKind;
-      const allReachableViaCfgTest = group.every((mod) => mod.allReachableViaCfgTest);
-      const submoduleTargets = Object.assign({}, ...group.map((mod) => mod.submoduleTargets)) as Record<string, string>;
-      return sourceModuleFact(
-        context,
-        { filePath: first.filePath, kind: first.kind },
-        canonicalPath(context.files, path.join(context.rootDirectory, first.filePath)),
-        moduleAst(first.tree, first.filePath, context.includeEndPositions, attributeAnchoredSpans),
-        {
-          allReachableViaCfgTest,
-          ...(crateRootKind === undefined ? {} : { crateRootKind }),
-          isCrateRoot,
-          ...(first.modulePath === undefined ? {} : { modulePath: first.modulePath }),
-          submoduleTargets,
-        },
+    const localParser = cachedRustParser(parser, false);
+    try {
+      const loaded = loadRustModules(context, localParser, crates, reportModuleLimit);
+      const byFile = new Map<string, RustModule[]>();
+      for (const mod of loaded) {
+        const group = byFile.get(mod.filePath) ?? [];
+        group.push(mod);
+        byFile.set(mod.filePath, group);
+      }
+      const modules = [...byFile.values()].map((group) => {
+        const first = group[0]!;
+        const isCrateRoot = group.some((mod) => mod.isCrateRoot);
+        const crateRootKind = group.find((mod) => mod.crateRootKind !== undefined)?.crateRootKind;
+        const allReachableViaCfgTest = group.every((mod) => mod.allReachableViaCfgTest);
+        const submoduleTargets = Object.assign({}, ...group.map((mod) => mod.submoduleTargets)) as Record<string, string>;
+        return sourceModuleFact(
+          context,
+          { filePath: first.filePath, kind: first.kind },
+          canonicalPath(context.files, path.join(context.rootDirectory, first.filePath)),
+          moduleAst(first.tree, first.filePath, context.includeEndPositions, attributeAnchoredSpans),
+          {
+            allReachableViaCfgTest,
+            ...(crateRootKind === undefined ? {} : { crateRootKind }),
+            isCrateRoot,
+            ...(first.modulePath === undefined ? {} : { modulePath: first.modulePath }),
+            submoduleTargets,
+          },
+        );
+      });
+      const useLimits: { file: string; line: number; detail: string }[] = [];
+      const { callResolutions: rustCallResolutions, edges: consumers, useSites: rustUses } = resolveRustUses(
+        loaded,
+        useLimits,
+        dependencies,
+        crates,
+        reportModuleLimit === undefined && reportUseLimit === undefined,
+        inlineUsePaths,
       );
-    });
-    const useLimits: { file: string; line: number; detail: string }[] = [];
-    const { edges: consumers, useSites: rustUses } = resolveRustUses(
-      loaded,
-      useLimits,
-      dependencies,
-      crates,
-      reportModuleLimit === undefined && reportUseLimit === undefined,
-      inlineUsePaths,
-    );
-    if (reportUseLimit !== undefined) for (const limit of useLimits) reportUseLimit(limit);
-    return [{
-      classes: [],
-      consumers,
-      declarations: modules.flatMap(({ ast }) => ast.declarations),
-      directories: collectDirectories(context, modules),
-      exports: [],
-      inheritance: [],
-      modules,
-      objectMaps: [],
-      rustUses,
-    }];
+      if (reportUseLimit !== undefined) for (const limit of useLimits) reportUseLimit(limit);
+      return [{
+        classes: [],
+        consumers,
+        declarations: modules.flatMap(({ ast }) => ast.declarations),
+        directories: collectDirectories(context, modules),
+        exports: [],
+        inheritance: [],
+        modules,
+        objectMaps: [],
+        rustCallResolutions,
+        rustUses,
+      }];
+    } finally {
+      localParser.dispose();
+    }
   },
   key: sourceTreeFactsKey,
 });
@@ -122,6 +139,6 @@ export const createRustSourceTreeQuery = (
  */
 export const createRustSyntaxQuery = (parser: RustParser): FactQuery<RustSyntaxFact> => ({
   collect: (context) => context.sourceModules.flatMap(({ filePath }) =>
-    syntaxFacts(parseRust(parser, context, filePath), filePath, context.includeEndPositions)),
+    withParsedRust(parser, context, filePath, (root) => syntaxFacts(root, filePath, context.includeEndPositions))),
   key: rustSyntaxFactsKey,
 });

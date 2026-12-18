@@ -22,16 +22,19 @@ class ProviderUnavailable extends Error {
 }
 exports.ProviderUnavailable = ProviderUnavailable;
 /** A provider the host could not start; its sources still count, so queries over them answer `not-collected`, never zero. */
-const unavailable = (name, reason) => ({
-    collect() {
-        throw new ProviderUnavailable(reason);
-    },
-    configKey: (0, cache_1.canonicalConfigKey)({ name, reason, unavailable: true }),
-    name,
-    sourceGlobs: provider_1.providerGlobs[name],
-    excludedDirectories: provider_1.excluded,
-    sources: (files) => (0, provider_1.universeOf)(files, provider_1.providerGlobs[name], provider_1.excluded),
-});
+const unavailable = (name, reason) => {
+    const globs = provider_1.providerGlobs[name] ?? [];
+    return {
+        collect() {
+            throw new ProviderUnavailable(reason);
+        },
+        configKey: (0, cache_1.canonicalConfigKey)({ name, reason, unavailable: true }),
+        name,
+        sourceGlobs: globs,
+        excludedDirectories: provider_1.excluded,
+        sources: (files) => (0, provider_1.universeOf)(files, globs, provider_1.excluded),
+    };
+};
 exports.unavailable = unavailable;
 const engineStores = new WeakMap();
 const readLimits = (engine, provider) => (engineStores.get(engine)?.limits ?? [])

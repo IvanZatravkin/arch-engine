@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import { loadTomlParser } from "../core/toml";
+import type { SnapshotFileSystem } from "../snapshot";
 import type { CargoLimitEntry, CargoManifestLike } from "./cargo-lints";
 
 export type DependencyKind = "normal" | "dev" | "build";
@@ -98,4 +99,11 @@ export const parseManifest = (
     limits.push({ file, ...(line === undefined ? {} : { line }), kind: "parse-error", detail: error instanceof Error ? error.message : String(error) });
     return undefined;
   }
+};
+
+/** True when the manifest was captured and parses, whether or not it declares a package. */
+export const isReadableManifest = (files: SnapshotFileSystem, file: string): boolean => {
+  const parser = loadTomlParser();
+  const text = files.text(file);
+  return parser !== undefined && text !== undefined && parseManifest(parser, file, text, []) !== undefined;
 };

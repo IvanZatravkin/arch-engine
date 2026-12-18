@@ -158,4 +158,20 @@ describe("Delta (d): opt-in inline qualified Rust paths", () => {
       [2, "crate::Tr::Assoc"],
     ]);
   });
+
+  it("resolves multi-hop (4-hop) pub use re-export chains to a fixpoint", () => {
+    const { query, useLimits } = collectInlineEngine({
+      "Cargo.toml": "[package]\nname = \"chain_pkg\"\nversion = \"0.1.0\"\n",
+      "src/lib.rs": "pub mod tier1;\npub mod tier2;\npub mod tier3;\npub mod consumer;\n",
+      "src/tier1/mod.rs": "pub mod leaf;\npub use leaf::LeafItem;\n",
+      "src/tier1/leaf.rs": "pub struct LeafItem;\n",
+      "src/tier2/mod.rs": "pub use crate::tier1::LeafItem;\n",
+      "src/tier3.rs": "pub use crate::tier2::LeafItem;\n",
+      "src/consumer.rs": "use crate::tier3::LeafItem;\nfn take(_: LeafItem) {}\n",
+    }, false);
+    expect(useLimits).toEqual([]);
+    const useSite = query.files("src/consumer.rs").sites({ kind: "use" }).one();
+    expect(useSite.attrs).toMatchObject({ resolution: "local", targetFile: "src/tier3.rs" });
+    expect(query.files("src/consumer.rs").imports().all().items.map(({ location }) => location.file)).toEqual(["src/tier3.rs"]);
+  });
 });

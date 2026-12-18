@@ -28,6 +28,8 @@ export interface RustModule extends SourceModuleInput {
 export interface RustCrateInput {
     readonly manifest: string;
     readonly id: string;
+    /** Bare Cargo package name used in Rust crate paths. */
+    readonly name?: string;
     readonly directory: string;
     readonly libRoot?: string;
     readonly targetRoots: readonly string[];

@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.diskStoreCache = exports.assertCacheDirectoryOutsideRoots = exports.VIRTUAL_ROOT = exports.withCapturedEvidence = exports.snapshotLimits = exports.snapshotFromFiles = exports.createSnapshot = exports.captureCpuProfile = exports.captureGitHistory = exports.captureGit = exports.SnapshotFileSystem = exports.captureDirectoryFileSystem = exports.captureDirectory = exports.installedDependencyTypes = exports.planCapture = exports.defaultExcluded = exports.defaultCapture = void 0;
+exports.storeCacheFileName = exports.diskStoreCache = exports.assertCacheDirectoryOutsideRoots = exports.VIRTUAL_ROOT = exports.withCapturedEvidence = exports.snapshotLimits = exports.snapshotFromFiles = exports.createSnapshot = exports.captureCpuProfile = exports.captureGitHistory = exports.captureGit = exports.SnapshotFileSystem = exports.captureDirectoryFileSystem = exports.captureDirectory = exports.installedDependencyTypes = exports.planCapture = exports.defaultExcluded = exports.defaultCapture = void 0;
 /** Purpose: Expose captured input: the snapshot, its read-only file system and the host adapters that take it. */
 var capture_1 = require("./capture");
 Object.defineProperty(exports, "defaultCapture", { enumerable: true, get: function () { return capture_1.defaultCapture; } });
@@ -28,3 +28,4 @@ Object.defineProperty(exports, "VIRTUAL_ROOT", { enumerable: true, get: function
 var store_cache_1 = require("./store-cache");
 Object.defineProperty(exports, "assertCacheDirectoryOutsideRoots", { enumerable: true, get: function () { return store_cache_1.assertCacheDirectoryOutsideRoots; } });
 Object.defineProperty(exports, "diskStoreCache", { enumerable: true, get: function () { return store_cache_1.diskStoreCache; } });
+Object.defineProperty(exports, "storeCacheFileName", { enumerable: true, get: function () { return store_cache_1.storeCacheFileName; } });

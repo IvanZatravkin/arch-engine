@@ -1,6 +1,6 @@
 {
   "name": "arch-engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compiler-backed neutral facts and execution for project-owned architecture rules",
   "private": true,
   "type": "commonjs",
@@ -14,8 +14,6 @@
     "./compat": { "types": "./dist/cjs/compat/index.d.ts", "import": "./dist/esm/compat.mjs", "require": "./dist/cjs/compat/index.js" },
     "./engine": { "types": "./dist/cjs/engine/index.d.ts", "import": "./dist/esm/engine.mjs", "require": "./dist/cjs/engine/index.js" },
     "./gate": { "types": "./dist/cjs/gate/index.d.ts", "import": "./dist/esm/gate.mjs", "require": "./dist/cjs/gate/index.js" },
-    "./go": { "types": "./dist/cjs/go/index.d.ts", "import": "./dist/esm/go.mjs", "require": "./dist/cjs/go/index.js" },
-    "./python": { "types": "./dist/cjs/python/index.d.ts", "import": "./dist/esm/python.mjs", "require": "./dist/cjs/python/index.js" },
     "./querying": { "types": "./dist/cjs/querying/index.d.ts", "import": "./dist/esm/querying.mjs", "require": "./dist/cjs/querying/index.js" },
     "./reporting": { "types": "./dist/cjs/reporting/index.d.ts", "import": "./dist/esm/reporting.mjs", "require": "./dist/cjs/reporting/index.js" },
     "./rust": { "types": "./dist/cjs/rust/index.d.ts", "import": "./dist/esm/rust.mjs", "require": "./dist/cjs/rust/index.js" },
@@ -33,9 +31,9 @@
     "test": "jest --runInBand && node --test test/package.test.mjs test/examples.test.mjs",
     "check": "pnpm check:context && pnpm build && pnpm typecheck && pnpm lint && pnpm test"
   },
-  "dependencies": { "ts-morph": "28.0.0", "yaml": "2.9.1" },
-  "peerDependencies": { "toml-eslint-parser": "1.0.3", "tree-sitter-go": "0.25.0", "tree-sitter-python": "0.25.0", "web-tree-sitter": "0.27.2" },
-  "peerDependenciesMeta": { "toml-eslint-parser": { "optional": true }, "tree-sitter-go": { "optional": true }, "tree-sitter-python": { "optional": true }, "web-tree-sitter": { "optional": true } },
+  "dependencies": { "ts-morph": "28.0.0", "web-tree-sitter": "0.27.2", "yaml": "2.9.1" },
+  "peerDependencies": { "toml-eslint-parser": "1.0.3" },
+  "peerDependenciesMeta": { "toml-eslint-parser": { "optional": true } },
   "devDependencies": {
     "@jest/globals": "29.7.0",
     "@swc/core": "1.10.16",
@@ -47,10 +45,7 @@
     "eslint": "9.32.0",
     "jest": "29.7.0",
     "toml-eslint-parser": "1.0.3",
-    "tree-sitter-go": "0.25.0",
-    "tree-sitter-python": "0.25.0",
     "tsx": "4.23.1",
-    "typescript": "5.8.2",
-    "web-tree-sitter": "0.27.2"
+    "typescript": "5.8.2"
   }
 }

@@ -106,7 +106,7 @@ const inlineSiteFact = (mod, targetPath, span, inCfgTest, resolution, extra = {}
 });
 /** Collect inline `crate::`, `super::`, `self::`, and crate-qualified paths across all loaded modules. */
 const collectInlineUses = (ctx, rootModules, sink) => {
-    const workspaceCrateIdents = new Set(ctx.crates.map(({ id }) => (0, use_resolution_1.crateIdent)(id)));
+    const workspaceCrateIdents = new Set(ctx.crates.map(({ id, name }) => (0, use_resolution_1.crateIdent)(name ?? id)));
     const visitModule = (mod, tree) => {
         const crate = mod.crateManifest ? ctx.crateByManifest.get(mod.crateManifest) : undefined;
         const seen = new Set();

@@ -1,5 +1,6 @@
 /** Purpose: Shared source-tree fact types separated from the querying barrel to keep file length bounded. */
 import type { SourceModuleKind } from "./source-tree";
+import type { RustCallResolutionFact } from "../rust/call-resolution.js";
 
 export interface SourceModuleInput {
   readonly filePath: string;
@@ -162,7 +163,7 @@ export interface SourceDirectoryFact {
   readonly sourceRoot: boolean;
 }
 
-export type SymbolRelationKind = "call" | "construct" | "reference" | "type-reference";
+export type SymbolRelationKind = "call" | "construct" | "jsx" | "reference" | "type-reference";
 
 export interface SymbolDeclarationRef extends DeclarationRef {
   readonly line: number;
@@ -188,6 +189,18 @@ export type SymbolRelationFact = {
   | { readonly target?: never; readonly external?: never; readonly targetText: string }
 );
 
+export interface CallLiteralFact {
+  readonly filePath: string;
+  readonly owner: SymbolDeclarationRef;
+  readonly callKind: "call" | "construct";
+  readonly callLocation: { readonly line: number; readonly column: number; readonly endLine?: number; readonly endColumn?: number };
+  readonly callee: string;
+  readonly argument: number;
+  readonly property?: string;
+  readonly value: string;
+  readonly location: { readonly line: number; readonly column: number; readonly endLine?: number; readonly endColumn?: number };
+}
+
 export interface SourceTreeFacts {
   readonly consumers: readonly ConsumerEdgeFact[];
   readonly declarations: readonly SourceDeclarationFact[];
@@ -201,5 +214,7 @@ export interface SourceTreeFacts {
   readonly unresolvedImports?: readonly UnresolvedImportFact[];
   readonly inputErrors?: readonly { readonly detail: string; readonly filePath: string }[];
   readonly symbolRelations?: readonly SymbolRelationFact[];
+  readonly callLiterals?: readonly CallLiteralFact[];
   readonly rustUses?: readonly RustUseSiteFact[];
+  readonly rustCallResolutions?: readonly RustCallResolutionFact[];
 }

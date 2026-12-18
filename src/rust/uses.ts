@@ -1,12 +1,14 @@
-/** Purpose: Two-pass Rust `use` resolution across modules, inline `mod`s, `pub use` re-exports, and Cargo crates. */
+/** Purpose: Fixpoint Rust `use` resolution across modules, inline `mod`s, `pub use` re-exports, and Cargo crates. */
 import type { ConsumerEdgeFact } from "../querying";
 import type { RustUseResolution, RustUseSiteFact } from "../querying/source-tree-facts";
 
 import { collectInlineUses } from "./inline-uses";
+import { resolveRustCalls } from "./call-resolution";
+import type { RustCallResolutionFact } from "./call-resolution";
 import type { RustCrateInput, RustCrateUseDependency, RustModule } from "./modules";
 import {
-  createUseResolutionContext, recordUseLimit, recordUseSite, resolveImportedOrigin, resolveModulePrefix,
-  type UseEmissionSink, type UseOutcome,
+  createUseResolutionContext, recordResolvedImport, recordUseLimit, recordUseSite, resolveImportedOrigin,
+  resolveModulePrefix, type UseEmissionSink, type UseOutcome,
 } from "./use-resolution";
 import { buildModNodes, type ModNode, type RawUse } from "./use-tree";
 
@@ -36,7 +38,7 @@ export const resolveRustUses = (
   crates: readonly RustCrateInput[] = [],
   throwOnRootSuper = false,
   inlineUsePaths = false,
-): { readonly edges: readonly ConsumerEdgeFact[]; readonly useSites: readonly RustUseSiteFact[] } => {
+): { readonly edges: readonly ConsumerEdgeFact[]; readonly useSites: readonly RustUseSiteFact[]; readonly callResolutions: readonly RustCallResolutionFact[] } => {
   const modNodes = buildModNodes(modules);
   const ctx = createUseResolutionContext(modNodes, dependencies, crates, throwOnRootSuper);
 
@@ -81,25 +83,22 @@ export const resolveRustUses = (
     return checkItemSuffix(prefix.current, prefix.rem);
   };
 
-  for (let pass = 0; pass < 2; pass += 1) {
+  const maxPasses = Math.max(modNodes.size + 2, 16);
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    let changed = false;
     for (const mod of modNodes.values()) for (const u of mod.rawUses) {
       if (u.unparsed) continue;
       const res = resolveSegments(mod, u.segments, u.scopeKey);
+      if (res.kind === "unresolved") continue;
       const leaf = u.segments.at(-1);
       const isModule = res.kind === "local" && res.isModuleTarget;
       const localName = u.alias ?? (leaf === "self" && isModule ? u.segments.at(-2) : leaf);
       if (!localName || localName === "*" || localName === "self" || localName === "super") continue;
-      if (res.kind === "external") { if (u.pub) mod.reexportedExternalItems.add(localName); continue; }
-      if (res.kind !== "local" && res.kind !== "unverified") continue;
-      const imports = u.moduleScope ? mod.importedSymbols : (mod.scopedImportedSymbols.get(u.scopeKey) ?? new Map());
-      imports.set(localName, {
-        isModule, itemName: res.kind === "local" ? (res.itemName ?? localName) : res.name,
-        targetId: res.target.id, ...(res.kind === "unverified" ? { unverified: true } : {}),
-      });
-      if (!u.moduleScope) mod.scopedImportedSymbols.set(u.scopeKey, imports);
-      if (u.pub && isModule && u.moduleScope) mod.reexportedModules.set(localName, res.target);
+      if (recordResolvedImport(mod, localName, u.pub, u.moduleScope, u.scopeKey, res)) changed = true;
     }
+    if (!changed) break;
   }
+  const callResolutions = resolveRustCalls(modNodes, ctx, resolveSegments);
 
   const sink: UseEmissionSink = { edges: new Map(), limits, seenLimits: new Set(), useSites: new Map() };
   const targetsByDecl = new Map<string, Set<string>>();
@@ -143,7 +142,7 @@ export const resolveRustUses = (
     }
   }
   if (inlineUsePaths) collectInlineUses(ctx, modules, sink);
-  return { edges: [...sink.edges.values()], useSites: [...sink.useSites.values()] };
+  return { callResolutions, edges: [...sink.edges.values()], useSites: [...sink.useSites.values()] };
 };
 
 export const useEdges = (

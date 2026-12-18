@@ -2,12 +2,14 @@ import { collectArchitectureFacts, type ArchitectureConfig } from "arch-engine/c
 import type { FactKey as ImportFactKey } from "arch-engine/querying";
 import type { FactKey as RequireFactKey } from "arch-engine/querying" with { "resolution-mode": "require" };
 import {
-  GO_PARSER_ASSET as engineGoAsset, go as engineGo, goFactsKey, openEngine, python, typescript, yaml,
-  type DependenciesArg, type Entity, type Explanation, type GoFact, type GoFileFacts, type GoOptions as EngineGoOptions,
-  type GoParser as EngineGoParser, type RustProviderOptions, type SiteKind,
+  GO_TREE_SITTER_TABLE, LANGUAGE_REGISTRY, PYTHON_TREE_SITTER_TABLE, RUBY_TREE_SITTER_TABLE,
+  TREE_SITTER_TABLES, allSourceExtensions, createTreeSitterProvider, getLanguage, getTreeSitterTable,
+  grammarWasmPath, knownLanguageIds, languageForPath, loadTreeSitterLanguage, openEngine,
+  treeSitterFactsKey, treeSitterLanguageEntries, typescript, unavailable, yaml,
+  type DependenciesArg, type Entity, type Explanation, type GrammarAssetMetadata, type LanguageCollectorKind,
+  type LanguageEntry, type RustProviderOptions, type SiteKind, type TreeSitterFact, type TreeSitterFileFacts,
+  type TreeSitterLanguageRuntime, type TreeSitterLoadOptions, type TreeSitterProviderOptions, type TreeSitterTableRow,
 } from "arch-engine/engine";
-import { go, type GoParser } from "arch-engine/go";
-import { python as pythonSubpath, type PythonParser } from "arch-engine/python";
 import { wgsl, type WgslParser } from "arch-engine/wgsl";
 import type { RustArchitectureOptions, RustParser } from "arch-engine/rust";
 import {
@@ -43,24 +45,35 @@ const entities = (snapshot: Parameters<typeof openEngine>[0]): readonly Entity[]
   openEngine(snapshot, { providers: [typescript({ tsconfig: "tsconfig.json" })] }).query().files("src/**").declarations({ kind: "function" }).all().items;
 const trace = (snapshot: Parameters<typeof openEngine>[0]): Explanation["trace"] =>
   openEngine(snapshot, { providers: [typescript({ tsconfig: "tsconfig.json" })] }).fromJSON([["files", "src/**"]]).explain().trace;
-void [entities, trace, yaml, go, wgsl, python, sharedFactKey, sharedRequiredFactKey];
+void [
+  entities, trace, yaml, wgsl, sharedFactKey, sharedRequiredFactKey,
+  LANGUAGE_REGISTRY, TREE_SITTER_TABLES, PYTHON_TREE_SITTER_TABLE, GO_TREE_SITTER_TABLE, RUBY_TREE_SITTER_TABLE,
+  allSourceExtensions, knownLanguageIds, treeSitterLanguageEntries,
+];
 const rustPolicySites: readonly SiteKind[] = ["unsafe", "lint-attribute", "ignored-test"];
 void rustPolicySites;
 void [formatCompatFindings, compatRun, createRepositoryFileQuery, fileLinesFindings, hierarchyFindings, runRustArchitecture, topLevelModule];
-const goProvider = (parser: GoParser) => go({ parser });
-void goProvider;
-const sameGoParser = (parser: GoParser): EngineGoParser => parser;
-const engineGoProvider = (options: EngineGoOptions) => engineGo(options);
-const sameGoFact = (fact: GoFact): GoFact => fact;
-const sameGoFileFacts = (facts: GoFileFacts): GoFileFacts => facts;
+const pythonEntry: LanguageEntry | undefined = getLanguage("python");
+const javaCollector: LanguageCollectorKind | undefined = languageForPath("Main.java")?.collector;
+const rubyGrammar: GrammarAssetMetadata | undefined = RUBY_TREE_SITTER_TABLE.language.grammar;
+const goRow: TreeSitterTableRow | undefined = getTreeSitterTable("go");
+const tsLoadOptions: TreeSitterLoadOptions = { wasmPath: grammarWasmPath("python") };
+const tsFactsKey = treeSitterFactsKey(PYTHON_TREE_SITTER_TABLE.factsKey);
+const tsProviderFromRuntime = (runtime: TreeSitterLanguageRuntime, options?: TreeSitterProviderOptions) =>
+  createTreeSitterProvider(PYTHON_TREE_SITTER_TABLE, { ...options, runtime });
+const loadPy = () => loadTreeSitterLanguage(PYTHON_TREE_SITTER_TABLE, tsLoadOptions);
+const noGrammarProvider = unavailable("java", "Java files exist but no grammar is installed");
+declare const tsFact: TreeSitterFact;
+declare const tsFileFacts: TreeSitterFileFacts;
 const packageSurfaceConfig: PackageSurfaceQueryConfig = { authoredRoot: "src" };
 const samePackageSurfaceFacts = (facts: PackageSurfaceFacts): PackageSurfaceFacts => facts;
-void [engineGoAsset, goFactsKey, sameGoParser, engineGoProvider, sameGoFact, sameGoFileFacts, samePackageSurfaceFacts,
-  createPackageSurfaceQuery(packageSurfaceConfig), packageSurfaceExtension(packageSurfaceConfig), packageSurfaceFactsKey];
+void [
+  pythonEntry, javaCollector, rubyGrammar, goRow, tsFactsKey, tsProviderFromRuntime, loadPy, noGrammarProvider,
+  tsFact, tsFileFacts, samePackageSurfaceFacts, createPackageSurfaceQuery(packageSurfaceConfig),
+  packageSurfaceExtension(packageSurfaceConfig), packageSurfaceFactsKey,
+];
 const wgslProvider = (parser: WgslParser) => wgsl({ parser });
 void wgslProvider;
-const pythonProvider = (parser: PythonParser) => pythonSubpath({ parser });
-void pythonProvider;
 const rustArchitectureOptions: RustArchitectureOptions = { attributeAnchoredSpans: true, rawProdLineCount: true };
 const rustProviderOptions = (parser: RustParser): RustProviderOptions => ({
   ...rustArchitectureOptions, inlineUsePaths: true, parser,

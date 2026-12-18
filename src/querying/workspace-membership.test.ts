@@ -191,4 +191,20 @@ describe("workspace package membership", () => {
       { detail: expect.any(String), filePath: "pnpm-workspace.yaml", kind: "parse-error" },
     ]);
   });
+
+  it("accepts pnpm-workspace.yaml without a packages key while rejecting non-sequence packages", () => {
+    const singlePackage = membership({
+      "package.json": "{\"workspaces\":[\"packages/*\"]}",
+      "pnpm-workspace.yaml": "onlyBuiltDependencies:\n  - esbuild\n",
+      "packages/calc/package.json": "{\"name\":\"calc\"}",
+    });
+    expect(singlePackage.members).toEqual(new Map());
+    expect(singlePackage.ambiguous).toEqual(new Map());
+    expect(singlePackage.inputErrors).toEqual([]);
+
+    const badPackages = membership({ "pnpm-workspace.yaml": "packages: \"bad\"\n" });
+    expect(badPackages.inputErrors).toEqual([
+      { detail: "pnpm-workspace.yaml must define a packages sequence", filePath: "pnpm-workspace.yaml", kind: "parse-error" },
+    ]);
+  });
 });

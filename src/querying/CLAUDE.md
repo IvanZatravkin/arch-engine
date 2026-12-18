@@ -4,7 +4,7 @@ TypeScript `ts-morph` project loading, fact catalog, and verdict-free AST, symbo
 ## What lives here
 - `index.ts`, `model.ts`, `collections.ts`, `diagnostic.ts`: `FactKey`/`FactQuery`/`FactCatalog`, `collectFactCatalog`, `requireQueryProject`, `CodebaseModel`, read-only collections, WHAT/WHY/HOW `Diagnosis` helpers.
 - `project.ts`, `project-options.ts`, `snapshot-host.ts`, `source-resolution.ts`: `loadQueryProject`, `registerQuerySources`, tsconfig loading over `SnapshotFileSystem`, path canonicalisation, and specifier resolution.
-- `source-tree*.ts`, `source-module-ast.ts`, `declarations.ts`, `export-evidence.ts`, `relations.ts`, `symbols.ts`, `typescript-evidence.ts`: `sourceTreeQuery`, AST declarations, compiler-resolved edges, exports, and symbol identities.
+- `source-tree*.ts`, `source-module-ast.ts`, `declarations.ts`, `export-evidence.ts`, `relations.ts`, `symbols.ts`, `typescript-evidence.ts`, `call-literals.ts`: `sourceTreeQuery`, AST declarations, compiler-resolved edges, exports, symbol identities, and depth-one call string literals.
 - `*-evidence.ts`, `*-observations.ts`, `symbol-relations.ts`: Span-rich module, declaration, symbol, signature, and AST fingerprint evidence.
 - `jsx.ts`, `value-flow*.ts`, `require-binding.ts`, `style-query.ts`, `repository-*.ts`, `workspace-*.ts`: JSX, value-flow, CommonJS, style, repo-file, and workspace queries; subfolders `package-surface` and `style`.
 - `*.test.ts`: Unit tests for source-tree edges, package-surface, style provenance, signatures, and workspace resolution.

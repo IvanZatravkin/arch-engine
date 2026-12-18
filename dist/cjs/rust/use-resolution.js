@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.recordUseSite = exports.recordUseLimit = exports.resolveModulePrefix = exports.resolveImportedOrigin = exports.createUseResolutionContext = exports.crateIdent = exports.BUILTIN_CRATES = void 0;
+exports.recordUseSite = exports.recordUseLimit = exports.recordResolvedImport = exports.resolveModulePrefix = exports.resolveImportedOrigin = exports.createUseResolutionContext = exports.crateIdent = exports.BUILTIN_CRATES = void 0;
 /** Purpose: Shared ModNode prefix walker, imported-origin lookup, and site/limit helpers for Rust use resolution. */
 const querying_1 = require("../querying");
 exports.BUILTIN_CRATES = new Set(["std", "core", "alloc", "proc_macro", "test"]);
@@ -100,7 +100,7 @@ const resolveModulePrefix = (ctx, mod, segs, scopeKey) => {
     else if (!leadingRoot && mod.unmodelledChildren.has(first)) {
         return { kind: "outcome", outcome: { kind: "unresolved", reason: mod.unmodelledChildren.get(first) } };
     }
-    else if (crate !== undefined && first === (0, exports.crateIdent)(crate.id) && ctx.libRootByManifest.has(crate.manifest)) {
+    else if (crate !== undefined && first === (0, exports.crateIdent)(crate.name ?? crate.id) && ctx.libRootByManifest.has(crate.manifest)) {
         cur = ctx.libRootByManifest.get(crate.manifest);
     }
     else if (mod.crateManifest !== undefined && ctx.dependencies.some(({ fromManifest, alias }) => fromManifest === mod.crateManifest && alias === first)) {
@@ -156,6 +156,35 @@ const resolveModulePrefix = (ctx, mod, segs, scopeKey) => {
     return { current, kind: "module", rem: clean.slice(idx) };
 };
 exports.resolveModulePrefix = resolveModulePrefix;
+const recordResolvedImport = (mod, localName, pub, moduleScope, scopeKey, res) => {
+    if (res.kind === "external") {
+        if (!pub || mod.reexportedExternalItems.has(localName))
+            return false;
+        mod.reexportedExternalItems.add(localName);
+        return true;
+    }
+    let changed = false;
+    const isModule = res.kind === "local" && res.isModuleTarget;
+    const imports = moduleScope ? mod.importedSymbols : (mod.scopedImportedSymbols.get(scopeKey) ?? new Map());
+    const next = {
+        isModule, itemName: res.kind === "local" ? (res.itemName ?? localName) : res.name,
+        targetId: res.target.id, ...(res.kind === "unverified" ? { unverified: true } : {}),
+    };
+    const prev = imports.get(localName);
+    // Keep the first resolved binding so #[cfg]-alternate duplicate `use` items do not oscillate across fixpoint passes.
+    if (prev === undefined || (prev.unverified && !next.unverified)) {
+        imports.set(localName, next);
+        changed = true;
+    }
+    if (!moduleScope)
+        mod.scopedImportedSymbols.set(scopeKey, imports);
+    if (pub && isModule && moduleScope && !mod.reexportedModules.has(localName)) {
+        mod.reexportedModules.set(localName, res.target);
+        changed = true;
+    }
+    return changed;
+};
+exports.recordResolvedImport = recordResolvedImport;
 const recordUseLimit = (sink, file, line, detail) => {
     const key = `${file}\0${line}\0${detail}`;
     if (sink.seenLimits.has(key))

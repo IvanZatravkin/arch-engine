@@ -1,0 +1,107 @@
+import type { DiscoverPythonRoots, FindOutOfRootHint, PyModuleTarget, PyPathIndex } from "./types";
+
+const join = (...parts: string[]): string => parts.filter(Boolean).join("/");
+
+export const createPythonPathIndex = (files: Readonly<Record<string, string>>): PyPathIndex => {
+  const sortedPaths = Object.keys(files).sort();
+  const pythonDirectories = new Set<string>();
+  for (const file of sortedPaths) {
+    if (!file.endsWith(".py")) continue;
+    pythonDirectories.add("");
+    let directory = "";
+    for (const segment of file.split("/").slice(0, -1)) {
+      directory = join(directory, segment);
+      pythonDirectories.add(directory);
+    }
+  }
+  return { files: new Set(sortedPaths), pythonDirectories, sortedPaths };
+};
+
+const targetAt = (path: string, index: PyPathIndex): PyModuleTarget | undefined => {
+  const initFile = join(path, "__init__.py");
+  if (index.files.has(initFile)) return { kind: "module", file: initFile, isPackage: true };
+
+  const moduleFile = path === "" ? "" : `${path}.py`;
+  if (moduleFile !== "" && index.files.has(moduleFile)) {
+    return { kind: "module", file: moduleFile, isPackage: false };
+  }
+
+  if (index.pythonDirectories.has(path)) return { kind: "namespace", dir: path };
+  return undefined;
+};
+
+const targetUnderRoot = (
+  root: string,
+  segments: readonly string[],
+  pathIndex: PyPathIndex,
+): PyModuleTarget | undefined => {
+  let path = root;
+  if (segments.length === 0) return targetAt(path, pathIndex);
+  for (const [segmentIndex, segment] of segments.entries()) {
+    path = join(path, segment);
+    const target = targetAt(path, pathIndex);
+    if (target === undefined || (segmentIndex < segments.length - 1 && target.kind === "module" && !target.isPackage)) {
+      return undefined;
+    }
+    if (segmentIndex === segments.length - 1) return target;
+  }
+  return undefined;
+};
+
+export const discoverPythonRoots: DiscoverPythonRoots = (files) => [
+  "",
+  ...(Object.keys(files).some((file) => file.startsWith("src/")) ? ["src"] : []),
+];
+
+export const findOutOfRootHint: FindOutOfRootHint = (headName, files, roots, pathIndex) => {
+  const sortedPaths = pathIndex?.sortedPaths ?? createPythonPathIndex(files).sortedPaths;
+  return sortedPaths.find((file) => {
+    const parts = file.split("/");
+    const candidate = file.endsWith(`/${headName}.py`) || (file.endsWith(".py") && parts.includes(headName));
+    if (!candidate) return false;
+    return !roots.some((root) => {
+      const prefix = join(root, headName);
+      return file === `${prefix}.py` || file.startsWith(`${prefix}/`);
+    });
+  });
+};
+
+export const resolvePythonModulePath = (
+  dots: number,
+  modulePath: string,
+  fromFile: string,
+  files: Readonly<Record<string, string>>,
+  roots: readonly string[],
+  pathIndex = createPythonPathIndex(files),
+): PyModuleTarget => {
+  const moduleSegments = modulePath.split(".").filter(Boolean);
+  if (dots > 0) {
+    const base = fromFile.split("/").slice(0, -1);
+    for (let level = 1; level < dots; level += 1) {
+      if (base.length === 0) return { kind: "unresolved", detail: "relative import escapes repository root" };
+      base.pop();
+    }
+    const target = targetUnderRoot("", [...base, ...moduleSegments], pathIndex);
+    return target ?? { kind: "unresolved", detail: `relative import '${modulePath}' from '${fromFile}' was not found` };
+  }
+
+  const matches = roots.flatMap((root) => {
+    const target = targetUnderRoot(root, moduleSegments, pathIndex);
+    return target === undefined ? [] : [target];
+  });
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    return {
+      kind: "ambiguous", candidateCount: matches.length,
+      detail: `module '${modulePath}' matches ${matches.length} roots`,
+    };
+  }
+
+  const head = moduleSegments[0] ?? modulePath;
+  const hint = findOutOfRootHint(head, files, roots, pathIndex);
+  if (hint !== undefined) {
+    const rootNames = roots.map((root) => root || ".").join(", ");
+    return { kind: "unresolved", detail: `module '${head}' exists at '${hint}' outside roots [${rootNames}]` };
+  }
+  return { kind: "external", specifier: modulePath };
+};

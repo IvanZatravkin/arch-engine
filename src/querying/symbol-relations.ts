@@ -13,6 +13,8 @@ const localBindingName = (node: Node): string | undefined =>
   Node.isPropertyAssignment(node) || Node.isParameterDeclaration(node) ||
   Node.isBindingElement(node) || Node.isTypeParameterDeclaration(node) ? node.getName() : undefined;
 
+const isIntrinsicJsxTag = (node: Node): boolean => Node.isIdentifier(node) && /^[a-z]/u.test(node.getText());
+
 export const operandOf = (node: Node): Node => {
   if (Node.isParenthesizedExpression(node) || Node.isAsExpression(node) ||
     Node.isTypeAssertion(node) || Node.isNonNullExpression(node) || Node.isSatisfiesExpression(node)) {
@@ -156,6 +158,10 @@ export const collectSymbolRelations = (
     const fileOwner = owners.get(file);
     if (fileOwner === undefined) throw new Error(`Missing symbol relation owner for ${filePath}`);
     walkSymbolNodes(file, fileOwner, (node) => owners.get(node), (node, owner) => {
+      if (Node.isJsxOpeningElement(node) || Node.isJsxSelfClosingElement(node)) {
+        const tag = node.getTagNameNode();
+        if (!isIntrinsicJsxTag(tag)) observe(owner, node, tag, "jsx");
+      }
       if (Node.isCallExpression(node) || Node.isNewExpression(node)) {
         const operand = operandOf(node.getExpression());
         callees.add(operand);

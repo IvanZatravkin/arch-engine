@@ -12,6 +12,7 @@ const source_module_ast_1 = require("./source-module-ast");
 const symbols_1 = require("./symbols");
 const localBindingName = (node) => ts_morph_1.Node.isPropertyAssignment(node) || ts_morph_1.Node.isParameterDeclaration(node) ||
     ts_morph_1.Node.isBindingElement(node) || ts_morph_1.Node.isTypeParameterDeclaration(node) ? node.getName() : undefined;
+const isIntrinsicJsxTag = (node) => ts_morph_1.Node.isIdentifier(node) && /^[a-z]/u.test(node.getText());
 const operandOf = (node) => {
     if (ts_morph_1.Node.isParenthesizedExpression(node) || ts_morph_1.Node.isAsExpression(node) ||
         ts_morph_1.Node.isTypeAssertion(node) || ts_morph_1.Node.isNonNullExpression(node) || ts_morph_1.Node.isSatisfiesExpression(node)) {
@@ -152,6 +153,11 @@ const collectSymbolRelations = (sourceFiles, rootDirectory, owners, ends = false
         if (fileOwner === undefined)
             throw new Error(`Missing symbol relation owner for ${filePath}`);
         (0, exports.walkSymbolNodes)(file, fileOwner, (node) => owners.get(node), (node, owner) => {
+            if (ts_morph_1.Node.isJsxOpeningElement(node) || ts_morph_1.Node.isJsxSelfClosingElement(node)) {
+                const tag = node.getTagNameNode();
+                if (!isIntrinsicJsxTag(tag))
+                    observe(owner, node, tag, "jsx");
+            }
             if (ts_morph_1.Node.isCallExpression(node) || ts_morph_1.Node.isNewExpression(node)) {
                 const operand = (0, exports.operandOf)(node.getExpression());
                 callees.add(operand);

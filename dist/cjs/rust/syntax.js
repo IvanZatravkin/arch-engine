@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.itemsOf = exports.spanOf = exports.endOf = exports.positionOf = exports.parseRust = exports.isTestAttribute = exports.isPositiveCfgTest = exports.attrPath = exports.splitTopLevel = exports.withoutComments = exports.cachedRustParser = void 0;
+exports.itemsOf = exports.spanOf = exports.endOf = exports.positionOf = exports.withParsedRust = exports.parseRust = exports.isTestAttribute = exports.isPositiveCfgTest = exports.attrPath = exports.splitTopLevel = exports.withoutComments = exports.cachedRustParser = void 0;
 /** Purpose: Describe the parser surface the Rust provider reads, so callers inject their own tree-sitter. */
 const querying_1 = require("../querying");
 const emptyTree = {
@@ -12,17 +12,26 @@ const emptyTree = {
     text: "",
     type: "source_file",
 };
-/** One parse result per distinct captured source text across the provider's fact queries. */
-const cachedRustParser = (parser) => {
+/** One parse result per distinct captured source text across the provider's fact queries; call `dispose()` to free WASM trees. */
+const cachedRustParser = (parser, fallbackToEmptyTree = true) => {
     const trees = new Map();
-    return { parse(source) {
+    return {
+        dispose() {
+            for (const tree of trees.values())
+                tree?.delete?.();
+            trees.clear();
+        },
+        parse(source) {
             let tree = trees.get(source);
-            if (tree === undefined) {
-                tree = parser.parse(source)?.rootNode ?? emptyTree;
+            if (tree === undefined && !trees.has(source)) {
+                tree = parser.parse(source);
                 trees.set(source, tree);
             }
-            return { rootNode: tree };
-        } };
+            if (tree === null || tree === undefined)
+                return fallbackToEmptyTree ? { rootNode: emptyTree } : null;
+            return { rootNode: tree.rootNode };
+        },
+    };
 };
 exports.cachedRustParser = cachedRustParser;
 /** Strips line and nested block comments outside string and char literals, preserving lifetimes. */
@@ -201,6 +210,22 @@ const parseRust = (parser, context, filePath) => {
     return root;
 };
 exports.parseRust = parseRust;
+/** Parses one file and releases the underlying WASM syntax tree once `read` finishes. */
+const withParsedRust = (parser, context, filePath, read) => {
+    const text = context.files.text(filePath);
+    if (text === undefined)
+        throw (0, querying_1.diagnosticError)(`Rust source ${filePath} was not captured in the snapshot.`, "Facts come only from the snapshot, so an uncaptured file would silently drop its modules and uses.", "Capture the file: select it in the capture predicate and keep it under the size limits.");
+    const parsed = parser.parse(text);
+    try {
+        if (parsed === null || parsed === undefined)
+            throw (0, querying_1.diagnosticError)(`Rust source ${filePath} did not parse cleanly.`, "The parser did not return a syntax tree, so facts for this file are unavailable.", "Fix the syntax error rustc reports, or check that the injected parser has the Rust grammar loaded.");
+        return read(parsed.rootNode);
+    }
+    finally {
+        parsed?.delete?.();
+    }
+};
+exports.withParsedRust = withParsedRust;
 /** Returns the 1-based line and column of a node, as TypeScript facts do. */
 const positionOf = (node) => ({ column: node.startPosition.column + 1, line: node.startPosition.row + 1 });
 exports.positionOf = positionOf;

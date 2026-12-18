@@ -8,6 +8,7 @@ import { collectModuleObservations } from "./module-observations";
 import { collectReviewTree } from "./review-evidence";
 import { sourceModuleAst } from "./source-module-ast";
 import { canonicalPath } from "./source-resolution";
+import { collectCallLiterals } from "./call-literals";
 import { collectSymbolRelations } from "./symbol-relations";
 
 import {
@@ -168,6 +169,12 @@ export const collectSourceTree = (context: QueryContext): ReviewSourceTree => {
     ...(relationOwners !== undefined
       ? {
           symbolRelations: collectSymbolRelations(
+            sourceFiles.values(),
+            canonicalPath(context.files, context.rootDirectory),
+            relationOwners,
+            context.includeEndPositions,
+          ),
+          callLiterals: collectCallLiterals(
             sourceFiles.values(),
             canonicalPath(context.files, context.rootDirectory),
             relationOwners,

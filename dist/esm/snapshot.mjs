@@ -15,4 +15,5 @@ export const installedDependencyTypes = implementation.installedDependencyTypes;
 export const planCapture = implementation.planCapture;
 export const snapshotFromFiles = implementation.snapshotFromFiles;
 export const snapshotLimits = implementation.snapshotLimits;
+export const storeCacheFileName = implementation.storeCacheFileName;
 export const withCapturedEvidence = implementation.withCapturedEvidence;

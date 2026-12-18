@@ -7,6 +7,7 @@ export const canonicalPath = implementation.canonicalPath;
 export const collectArchitectureFacts = implementation.collectArchitectureFacts;
 export const collectFactCatalog = implementation.collectFactCatalog;
 export const collectRustArchitectureFacts = implementation.collectRustArchitectureFacts;
+export const collectRustCrateTree = implementation.collectRustCrateTree;
 export const collectRustParseLimits = implementation.collectRustParseLimits;
 export const consumersOf = implementation.consumersOf;
 export const createCodebaseModel = implementation.createCodebaseModel;

@@ -47,6 +47,8 @@ const parsePnpmPatterns = (text) => {
             error: { kind: "parse-error", filePath: PNPM_WORKSPACE_PATH, detail: "pnpm-workspace.yaml must define a YAML mapping" },
         };
     }
+    if (!root.has("packages"))
+        return { ok: true, patterns: [], sourceFile: PNPM_WORKSPACE_PATH };
     const packages = root.get("packages", true);
     if (!(0, yaml_1.isSeq)(packages)) {
         return {

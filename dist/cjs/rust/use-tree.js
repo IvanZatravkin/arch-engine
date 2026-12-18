@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildModNodes = exports.formatUsePath = exports.hasInnerCfgTest = exports.spanOfNode = void 0;
-/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for two-pass resolution. */
+/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for fixpoint resolution. */
 const syntax_1 = require("./syntax");
+const call_paths_1 = require("./call-paths");
 const DECL_NODE_TYPES = new Set([
     "struct_item", "enum_item", "union_item", "type_item", "trait_item",
     "function_item", "const_item", "static_item", "macro_definition",
@@ -75,6 +76,8 @@ const collectDeclsAndUses = (block, mod, inModuleScope = true, scopeKey = mod.id
             const name = child.childForFieldName("name")?.text;
             if (name) {
                 mod.localDecls.add(name);
+                if (["struct_item", "enum_item", "union_item", "type_item", "trait_item"].includes(child.type))
+                    mod.localTypes.add(name);
                 if (child.type === "enum_item") {
                     const variants = new Set();
                     for (const variant of child.childForFieldName("body")?.namedChildren ?? []) {
@@ -122,6 +125,7 @@ const collectDeclsAndUses = (block, mod, inModuleScope = true, scopeKey = mod.id
 const visitModuleBlock = (block, cur, modNodes, inCfgTest = false) => {
     const blockCfgTest = inCfgTest || (0, exports.hasInnerCfgTest)(block);
     collectDeclsAndUses(block, cur, true, cur.id, blockCfgTest);
+    cur.rawCalls.push(...(0, call_paths_1.collectRawCallPaths)(block, cur.filePath, cur.id));
     for (const { attributes, node: child } of (0, syntax_1.itemsOf)(block)) {
         const macroNode = child.type === "macro_invocation" ? child
             : child.type === "expression_statement" && child.namedChildren[0]?.type === "macro_invocation" ? child.namedChildren[0] : undefined;
@@ -148,7 +152,7 @@ const visitModuleBlock = (block, cur, modNodes, inCfgTest = false) => {
             children: new Map(), crateManifest: cur.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: cur.filePath,
             hasGlobReexport: false, hasItemMacro: false, id: `${cur.id}::${name}`, importedSymbols: new Map(),
             scopedImportedSymbols: new Map(),
-            localDecls: new Set(), parent: cur, rawUses: [], reexportedExternalItems: new Set(),
+            localDecls: new Set(), localTypes: new Set(), parent: cur, rawCalls: [], rawUses: [], reexportedExternalItems: new Set(),
             reexportedModules: new Map(), rootId: cur.rootId, unmodelledChildren: new Map(),
         };
         cur.children.set(name, inlineNode);
@@ -165,7 +169,7 @@ const buildModNodes = (modules) => {
             children: new Map(), crateManifest: module.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: module.filePath,
             hasGlobReexport: false, hasItemMacro: false, id: keyOf(module), importedSymbols: new Map(),
             scopedImportedSymbols: new Map(),
-            localDecls: new Set(), parent: undefined, rawUses: [], reexportedExternalItems: new Set(),
+            localDecls: new Set(), localTypes: new Set(), parent: undefined, rawCalls: [], rawUses: [], reexportedExternalItems: new Set(),
             reexportedModules: new Map(), rootId: `${module.rootId}\0${module.rootId}`, unmodelledChildren: new Map(module.unmodelledChildren),
         });
     }

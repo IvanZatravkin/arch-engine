@@ -39,7 +39,7 @@ const checksUseResolution = (steps: readonly Step[]): boolean =>
 export const blockingLimits = (steps: readonly Step[], limits: readonly Limit[]): readonly Limit[] => {
   const resolution = checksUseResolution(steps);
   return limits.filter(({ kind }) =>
-    kind === "not-collected" || kind === "uncaptured" || kind === "parse-error" ||
+    kind === "not-collected" || kind === "uncaptured" || kind === "parse-error" || kind === "unresolved-call" ||
     ((kind === "unresolved-use" || kind === "unresolved-import") && resolution));
 };
 
@@ -51,7 +51,7 @@ export class Query {
     return new Query(this.store, [...this.steps, checkStep(raw[1] === undefined ? [raw[0]] : raw, this.steps.length)], this.observer);
   }
 
-  files(arg?: string | FilesArg): Query { return this.step("files", arg); }
+  files(arg?: string | readonly string[] | FilesArg): Query { return this.step("files", arg); }
   /** Existing non-code files, captured or not. Opens a query. */
   repositoryFiles(glob?: string): Query { return this.step("repositoryFiles", glob); }
   packages(arg?: PackagesArg): Query { return this.step("packages", arg); }

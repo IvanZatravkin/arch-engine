@@ -75,15 +75,18 @@ describe("Rust architecture facts", () => {
         ["CALLABLE.callback", "(crate::CALLABLE.callback)"], ["callback", "((x).callback)"], ["Marker.method", "Marker::<u8>.method"],
       ]);
       expect(calls.find(({ text }) => text === "module_call")?.attrs?.enclosingFunction).toBe("<module>");
-      expect(engine.graph.relations(["calls"])).toEqual([]);
+      const callRelations = engine.graph.relations(["calls"]);
+      expect(callRelations).toHaveLength(calls.length);
+      const sendRelations = callRelations.filter(({ from }) => named("send").some(({ id }) => id === from));
+      expect(sendRelations).toHaveLength(3);
+      expect(sendRelations.every(({ attrs, resolved }) => resolved && attrs?.targetName === "send")).toBe(true);
       const byText = engine.query().files("src/lib.rs").sites({ kind: "call", text: "send" }).expect(3);
-      const byTarget = engine.query().files("src/lib.rs").sites({ kind: "call", target: { name: "send" } }).expect(0);
-      const callers = engine.query().files("src/lib.rs").declarations({ name: "send" }).sources({ kind: "calls" }).expect(0);
-      const callees = engine.query().files("src/lib.rs").sites({ kind: "call", text: "send" }).targets({ kind: "calls" }).expect(0);
-      expect([byText.count, byText.ok]).toEqual([3, true]);
-      for (const result of [byTarget, callers, callees]) {
-        expect([result.count, result.ok, result.limits.map(({ kind }) => kind)]).toEqual([0, false, ["not-collected"]]);
-      }
+      const byTarget = engine.query().files("src/lib.rs").sites({ kind: "call", target: { name: "send" } }).expect(3);
+      const callers = engine.query().files("src/lib.rs").declarations({ name: "send" }).sources({ kind: "calls" }).expect(3);
+      const callees = engine.query().files("src/lib.rs").sites({ kind: "call", text: "send" }).targets({ kind: "calls" }).expect(1);
+      for (const [result, count, ok, kinds] of [[byText, 3, true, []], [byTarget, 3, false, ["unresolved-call"]],
+        [callers, 3, false, ["unresolved-call"]], [callees, 1, true, []]] as const)
+        expect([result.count, result.ok, result.limits.map(({ kind }) => kind)]).toEqual([count, ok, kinds]);
     });
   });
 

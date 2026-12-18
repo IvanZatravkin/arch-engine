@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.useEdges = exports.resolveRustUses = void 0;
 const inline_uses_1 = require("./inline-uses");
+const call_resolution_1 = require("./call-resolution");
 const use_resolution_1 = require("./use-resolution");
 const use_tree_1 = require("./use-tree");
 const baseUseSite = (mod, u, resolution) => ({
@@ -69,35 +70,28 @@ const resolveRustUses = (modules, limits = [], dependencies = [], crates = [], t
         }
         return checkItemSuffix(prefix.current, prefix.rem);
     };
-    for (let pass = 0; pass < 2; pass += 1) {
+    const maxPasses = Math.max(modNodes.size + 2, 16);
+    for (let pass = 0; pass < maxPasses; pass += 1) {
+        let changed = false;
         for (const mod of modNodes.values())
             for (const u of mod.rawUses) {
                 if (u.unparsed)
                     continue;
                 const res = resolveSegments(mod, u.segments, u.scopeKey);
+                if (res.kind === "unresolved")
+                    continue;
                 const leaf = u.segments.at(-1);
                 const isModule = res.kind === "local" && res.isModuleTarget;
                 const localName = u.alias ?? (leaf === "self" && isModule ? u.segments.at(-2) : leaf);
                 if (!localName || localName === "*" || localName === "self" || localName === "super")
                     continue;
-                if (res.kind === "external") {
-                    if (u.pub)
-                        mod.reexportedExternalItems.add(localName);
-                    continue;
-                }
-                if (res.kind !== "local" && res.kind !== "unverified")
-                    continue;
-                const imports = u.moduleScope ? mod.importedSymbols : (mod.scopedImportedSymbols.get(u.scopeKey) ?? new Map());
-                imports.set(localName, {
-                    isModule, itemName: res.kind === "local" ? (res.itemName ?? localName) : res.name,
-                    targetId: res.target.id, ...(res.kind === "unverified" ? { unverified: true } : {}),
-                });
-                if (!u.moduleScope)
-                    mod.scopedImportedSymbols.set(u.scopeKey, imports);
-                if (u.pub && isModule && u.moduleScope)
-                    mod.reexportedModules.set(localName, res.target);
+                if ((0, use_resolution_1.recordResolvedImport)(mod, localName, u.pub, u.moduleScope, u.scopeKey, res))
+                    changed = true;
             }
+        if (!changed)
+            break;
     }
+    const callResolutions = (0, call_resolution_1.resolveRustCalls)(modNodes, ctx, resolveSegments);
     const sink = { edges: new Map(), limits, seenLimits: new Set(), useSites: new Map() };
     const targetsByDecl = new Map();
     for (const mod of modNodes.values())
@@ -144,7 +138,7 @@ const resolveRustUses = (modules, limits = [], dependencies = [], crates = [], t
         }
     if (inlineUsePaths)
         (0, inline_uses_1.collectInlineUses)(ctx, modules, sink);
-    return { edges: [...sink.edges.values()], useSites: [...sink.useSites.values()] };
+    return { callResolutions, edges: [...sink.edges.values()], useSites: [...sink.useSites.values()] };
 };
 exports.resolveRustUses = resolveRustUses;
 const useEdges = (modules, limits = [], dependencies = [], crates = [], throwOnRootSuper = false, inlineUsePaths = false) => (0, exports.resolveRustUses)(modules, limits, dependencies, crates, throwOnRootSuper, inlineUsePaths).edges;

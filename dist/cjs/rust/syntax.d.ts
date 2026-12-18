@@ -18,17 +18,21 @@ export interface RustSyntaxNode {
     readonly children: readonly RustSyntaxNode[];
     childForFieldName(name: string): RustSyntaxNode | null;
 }
+export interface RustSyntaxTree {
+    readonly rootNode: RustSyntaxNode;
+    delete?(): void;
+}
 /**
  * A synchronous parser with the Rust grammar already loaded. A web-tree-sitter `Parser` satisfies it after the
  * caller awaits `Parser.init()` and `Language.load(...)`; the engine runs synchronously, so loading stays with the caller.
  */
 export interface RustParser {
-    parse(source: string): {
-        readonly rootNode: RustSyntaxNode;
-    } | null;
+    parse(source: string): RustSyntaxTree | null;
 }
-/** One parse result per distinct captured source text across the provider's fact queries. */
-export declare const cachedRustParser: (parser: RustParser) => RustParser;
+/** One parse result per distinct captured source text across the provider's fact queries; call `dispose()` to free WASM trees. */
+export declare const cachedRustParser: (parser: RustParser, fallbackToEmptyTree?: boolean) => RustParser & {
+    dispose(): void;
+};
 /** Strips line and nested block comments outside string and char literals, preserving lifetimes. */
 export declare const withoutComments: (value: string) => string;
 /** Splits comma-separated attribute arguments at bracket depth 0, respecting string and char literals. */
@@ -41,6 +45,8 @@ export declare const isPositiveCfgTest: (attributeOrContent: string) => boolean;
 export declare const isTestAttribute: (attributeOrContent: string) => boolean;
 /** Reads one population file; the provider records recovered parse errors as file-scoped limits. */
 export declare const parseRust: (parser: RustParser, context: QueryContext, filePath: string) => RustSyntaxNode;
+/** Parses one file and releases the underlying WASM syntax tree once `read` finishes. */
+export declare const withParsedRust: <T>(parser: RustParser, context: QueryContext, filePath: string, read: (root: RustSyntaxNode) => T) => T;
 /** Returns the 1-based line and column of a node, as TypeScript facts do. */
 export declare const positionOf: (node: RustSyntaxNode) => {
     readonly line: number;

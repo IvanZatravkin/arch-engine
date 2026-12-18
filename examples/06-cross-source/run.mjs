@@ -170,7 +170,7 @@ try {
 
   const provenance = new SnapshotFileSystem(plain).provenance;
   assert.equal(storeCacheKey(provenance, [provider]), digest(JSON.stringify({
-    dependencyTypes: "off", fingerprint: plain.fingerprint, providers: [provider.configKey], root: plain.root, v: 5,
+    dependencyTypes: "off", fingerprint: plain.fingerprint, providers: [provider.configKey], root: plain.root, v: 6,
   })));
   const payloads = new Map();
   const cache = { get: (key) => payloads.get(key), set: (key, payload) => payloads.set(key, payload) };

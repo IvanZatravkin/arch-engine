@@ -27,16 +27,19 @@ import type { ProviderOutput, Store } from "./store";
 export class ProviderUnavailable extends Error {}
 
 /** A provider the host could not start; its sources still count, so queries over them answer `not-collected`, never zero. */
-export const unavailable = (name: EngineProviderName, reason: string): EngineProvider => ({
-  collect() {
-    throw new ProviderUnavailable(reason);
-  },
-  configKey: canonicalConfigKey({ name, reason, unavailable: true }),
-  name,
-  sourceGlobs: providerGlobs[name],
-  excludedDirectories: excluded,
-  sources: (files) => universeOf(files, providerGlobs[name], excluded),
-});
+export const unavailable = (name: EngineProviderName, reason: string): EngineProvider => {
+  const globs = providerGlobs[name] ?? [];
+  return {
+    collect() {
+      throw new ProviderUnavailable(reason);
+    },
+    configKey: canonicalConfigKey({ name, reason, unavailable: true }),
+    name,
+    sourceGlobs: globs,
+    excludedDirectories: excluded,
+    sources: (files) => universeOf(files, globs, excluded),
+  };
+};
 
 /** Everything the run collected, so a caller can count what its queries leave out. */
 export interface Graph {

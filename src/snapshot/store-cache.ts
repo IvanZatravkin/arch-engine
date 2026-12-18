@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { CachedStorePayload, StoreCache } from "../engine/cache";
+import { readJsonFromGzipBuffer, writeJsonToGzipFile } from "./store-cache-codec";
 
 let tempCounter = 0;
 
@@ -74,7 +75,7 @@ const isLimitScopes = (value: unknown, limitCount: number): boolean =>
     (entry[1].paths === undefined || isStringArray(entry[1].paths)));
 
 const isValidPayload = (value: unknown, expectedKey: string): value is CachedStorePayload => {
-  if (!isRecord(value) || value.v !== 5 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs)) return false;
+  if (!isRecord(value) || value.v !== 6 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs)) return false;
   if (!value.outputs.every((output) => isRecord(output) && typeof output.provider === "string" &&
     Array.isArray(output.entities) && output.entities.every(isRecord) && Array.isArray(output.relations) && output.relations.every(isRecord) &&
     Array.isArray(output.limits) && output.limits.every(isRecord) && isStringArray(output.collected) && isStringArray(output.universe) &&
@@ -87,7 +88,7 @@ const isValidPayload = (value: unknown, expectedKey: string): value is CachedSto
 };
 
 /**
- * Create a synchronous on-disk `StoreCache` storing `<key>.json` files inside `directory`.
+ * Create a synchronous on-disk `StoreCache` storing `<key>.json.gz` files inside `directory`.
  * Rejects any directory inside `excludeRoots` so caches are never written into the analysed repository.
  */
 export const diskStoreCache = (
@@ -97,10 +98,9 @@ export const diskStoreCache = (
   const resolvedDir = assertCacheDirectoryOutsideRoots(directory, options.excludeRoots);
   return {
     get(key) {
-      const file = path.join(resolvedDir, `${key}.json`);
-      if (!fs.existsSync(file)) return undefined;
       try {
-        const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+        const file = path.join(resolvedDir, storeCacheFileName(key));
+        const parsed = readJsonFromGzipBuffer(fs.readFileSync(file));
         return isValidPayload(parsed, key) ? parsed : undefined;
       } catch {
         return undefined;
@@ -108,10 +108,10 @@ export const diskStoreCache = (
     },
     set(key, payload) {
       fs.mkdirSync(resolvedDir, { recursive: true });
-      const target = path.join(resolvedDir, `${key}.json`);
+      const target = path.join(resolvedDir, storeCacheFileName(key));
       const temp = path.join(resolvedDir, `.${key}.${process.pid}.${tempCounter++}.tmp`);
       try {
-        fs.writeFileSync(temp, JSON.stringify(payload), "utf8");
+        writeJsonToGzipFile(temp, payload);
         fs.renameSync(temp, target);
       } catch (error) {
         try {
@@ -124,3 +124,5 @@ export const diskStoreCache = (
     },
   };
 };
+
+export const storeCacheFileName = (key: string): string => `${key}.json.gz`;

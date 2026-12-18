@@ -2,10 +2,11 @@
 import path from "node:path";
 
 import type { collectImportTree } from "../querying/source-tree";
-import type { DeclarationRef, SourceDeclarationFact, SourceModuleFact, SourceTreeFacts, SymbolRelationKind } from "../querying/source-tree-facts";
+import type { DeclarationRef, SourceDeclarationFact, SourceModuleFact, SourceTreeFacts, SymbolDeclarationRef, SymbolRelationKind } from "../querying/source-tree-facts";
 
 import { idOf, siteIdOf, type Attrs, type Entity, type Limit, type LimitScope, type Location, type Relation, type RelationKind } from "./schema";
 import { normaliseRustUses } from "./normalise-source-tree-uses";
+import { normaliseSourceTreeLiterals } from "./normalise-source-tree-literals";
 import type { ProviderOutput } from "./store";
 
 export type Language = "rust" | "typescript";
@@ -13,6 +14,7 @@ export type Language = "rust" | "typescript";
 const siteRelations: Readonly<Record<SymbolRelationKind, RelationKind>> = {
   call: "calls",
   construct: "constructs",
+  jsx: "jsx",
   reference: "references",
   "type-reference": "type-references",
 };
@@ -40,7 +42,8 @@ const familiesOf = (language: Language, tree: SourceTreeFacts | undefined): Read
   "module", ...(tree ? ["declaration"] : []), "imports",
   ...(language === "typescript" ? [...(tree ? ["heritage"] : []), "package:external", "site:import"] : []),
   ...(language === "rust" ? ["rust:module", ...(tree?.rustUses === undefined ? [] : ["site:use"])] : []),
-  ...(tree?.symbolRelations === undefined ? [] : ["member", "site", ...Object.keys(siteRelations).map((kind) => `site:${kind}`),
+  ...(tree?.symbolRelations === undefined ? [] : ["member", "site", ...(language === "typescript" ? ["site:literal"] : []),
+    ...Object.keys(siteRelations).map((kind) => `site:${kind}`),
     ...Object.values(siteRelations).map((kind) => `relation:${kind}`)]),
 ]);
 
@@ -104,9 +107,12 @@ export const normaliseSourceTree = (language: Language, tree: Tree): ProviderOut
     return candidates.find(({ location }) => ref.line === undefined || (location.line === ref.line && location.column === ref.column)) ?? candidates[0];
   };
 
+  const ownerOf = (source: SymbolDeclarationRef, filePath: string): Entity | undefined =>
+    source.kind === "module" && source.name === "<module>" ? modules.get(filePath) : entityOf(source) ?? modules.get(filePath);
+
   for (const relation of full?.symbolRelations ?? []) {
     const { evidence, kind, source } = relation;
-    const owner = source.kind === "module" && source.name === "<module>" ? modules.get(evidence.filePath) : entityOf(source) ?? modules.get(evidence.filePath);
+    const owner = ownerOf(source, evidence.filePath);
     const location = spanOf(evidence.filePath, evidence);
     const resolved = relation.target !== undefined;
     const site: Entity = {
@@ -125,6 +131,10 @@ export const normaliseSourceTree = (language: Language, tree: Tree): ProviderOut
       ...(relation.external === true ? { external: true } : {}),
       ...(target === undefined ? { toText: relation.target === undefined ? relation.targetText : `${relation.target.filePath}#${relation.target.qualifiedName ?? relation.target.name}` } : { to: target.id }),
     });
+  }
+
+  if (language === "typescript") {
+    normaliseSourceTreeLiterals(full?.callLiterals ?? [], ownerOf, entities, relations);
   }
 
   if (language === "rust" && full?.rustUses !== undefined) {

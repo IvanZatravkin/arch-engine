@@ -42,8 +42,9 @@ const runQuery = async (argv) => {
         const expected = (0, args_1.nonNegative)(flags, "--expect", 0);
         const steps = flags.positional[0];
         const text = steps.startsWith("@") ? node_fs_1.default.readFileSync(steps.slice(1), "utf8") : steps;
-        const { engine } = await (0, input_1.openInput)(flags);
-        const query = engine.fromJSON(text);
+        const parsedSteps = (0, engine_1.parseQuery)(text);
+        const { engine } = await (0, input_1.openInput)(flags, parsedSteps);
+        const query = engine.fromJSON(parsedSteps);
         if (modes[0] === "--explain")
             print(query.explain());
         else if (modes[0] === "--inspect")

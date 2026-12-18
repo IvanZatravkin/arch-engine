@@ -55,6 +55,9 @@ export declare const resolveImportedOrigin: (modNodes: ReadonlyMap<string, ModNo
     unverified: boolean;
 } | undefined;
 export declare const resolveModulePrefix: (ctx: UseResolutionContext, mod: ModNode, segs: readonly string[], scopeKey?: string) => PrefixOutcome;
+export declare const recordResolvedImport: (mod: ModNode, localName: string, pub: boolean, moduleScope: boolean, scopeKey: string, res: Extract<UseOutcome, {
+    readonly kind: "local" | "unverified" | "external";
+}>) => boolean;
 export interface UseEmissionSink {
     readonly limits: {
         readonly file: string;

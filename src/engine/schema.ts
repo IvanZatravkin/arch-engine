@@ -10,6 +10,18 @@ export type RelationKind = "contains" | "imports" | "re-exports" | "calls" | "co
 
 export type ConsumerRelationKind = "calls" | "entry-module" | "exposes" | "style-origin" | "imports" | "re-exports" | "extension-link";
 
+/** Providers with syntactic refusals opt into query-time incompleteness by setting this reason on refused call relations. */
+export type CallResolutionReason =
+  | "dispatch"
+  | "ambiguous"
+  | "unresolved"
+  | "external"
+  | "builtin"
+  | "dynamic"
+  | "star-import"
+  | "reassigned"
+  | "conditional-import";
+
 /** `endLine` and `endColumn` are 1-based; the column is the one after the last character. */
 export interface Location {
   readonly file: string;
@@ -57,7 +69,7 @@ export interface Relation {
 }
 
 export interface Limit {
-  readonly kind: "not-collected" | "unresolved-import" | "unresolved-use" | "uncaptured" | "dependency-types-off" | "parse-error";
+  readonly kind: "not-collected" | "unresolved-import" | "unresolved-use" | "unresolved-call" | "uncaptured" | "dependency-types-off" | "parse-error";
   readonly provider?: string;
   readonly location?: { readonly file: string; readonly line?: number; readonly column?: number };
   readonly targetFile?: string;

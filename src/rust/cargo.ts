@@ -1,16 +1,23 @@
 /** Purpose: Read Cargo workspace and dependency facts from the captured snapshot. */
-import { globRegex } from "../core/source-globs";
 import { loadTomlParser } from "../core/toml";
 import type { SnapshotFileSystem } from "../snapshot";
-import { collectCrateLints, collectWorkspaceLints, type CargoLimitEntry, type CargoLintLevel, type CargoLintScope, type RustCargoLintFact } from "./cargo-lints";
+import {
+  collectCrateLints, collectWorkspaceLints, type CargoLimitEntry, type CargoLintLevel, type CargoLintScope,
+  type RustCargoLintFact, type WorkspaceLintTable,
+} from "./cargo-lints";
 import { crateTargets, dirOf, join, parseManifest, table, type DependencyKind, type Manifest, type RustCrateTarget, type RustCrateTargetKind, type Table } from "./cargo-manifest";
+import { discoverCargoCrateGroups, type CargoCrateGroup } from "./cargo-workspaces";
 
 export type { CargoLintLevel, CargoLintScope, RustCargoLintFact };
 export type { DependencyKind, RustCrateTarget, RustCrateTargetKind };
 
 export interface RustCrateFact {
   readonly id: string;
+  /** Bare `[package].name`, even when `id` is compound to disambiguate packages. */
+  readonly packageName: string;
   readonly manifest: string;
+  /** The workspace manifest that owns this package, when it belongs to a workspace. */
+  readonly workspaceManifest?: string;
   readonly line: number;
   external: number;
   readonly directory: string;
@@ -62,53 +69,88 @@ const KINDS: Readonly<Record<string, DependencyKind>> = {
 
 export const hasCargoParser = (): boolean => loadTomlParser() !== undefined;
 
-const buildGroup = (
-  root: Manifest | undefined, members: readonly Manifest[], manifests: ReadonlyMap<string, Manifest>,
-  manifestPaths: ReadonlySet<string>, presentFiles: ReadonlySet<string>, limits: CargoLimitEntry[],
-): {
-  readonly crates: RustCrateFact[];
-  readonly dependencies: RustCrateDependencyFact[];
-  readonly externalDependencies: RustExternalDependencyFact[];
-  readonly lints: RustCargoLintFact[];
-} => {
-  const crates: RustCrateFact[] = [];
-  const dependencies: RustCrateDependencyFact[] = [];
-  const externalDependencies: RustExternalDependencyFact[] = [];
-  const workspaceLints = collectWorkspaceLints(root, limits);
-  const lints: RustCargoLintFact[] = [...workspaceLints.lints];
-  const memberByDirectory = new Map<string, { readonly crate: RustCrateFact; readonly depIdents: Map<string, string | null> }>();
+interface CrateCandidate {
+  readonly manifest: Manifest;
+  readonly packageName: string;
+  readonly workspaceRoot: Manifest | undefined;
+  readonly workspaceLints: WorkspaceLintTable;
+}
 
-  for (const manifest of members) {
-    const name = table(manifest.doc.package) ? manifest.doc.package.name : undefined;
-    if (typeof name !== "string") {
-      limits.push({ file: manifest.file, kind: "not-collected", detail: "member manifest has no [package].name" });
-      continue;
+interface PreparedCrate extends CrateCandidate {
+  readonly crate: RustCrateFact;
+  readonly depIdents: Map<string, string | null>;
+}
+
+const prepareCrates = (
+  groups: readonly CargoCrateGroup[],
+  presentFiles: ReadonlySet<string>,
+  limits: CargoLimitEntry[],
+): { readonly crates: PreparedCrate[]; readonly lints: RustCargoLintFact[] } => {
+  const candidates: CrateCandidate[] = [];
+  const lints: RustCargoLintFact[] = [];
+  for (const group of groups) {
+    const workspaceLints = collectWorkspaceLints(group.root, limits);
+    lints.push(...workspaceLints.lints);
+    for (const manifest of group.members) {
+      const name = table(manifest.doc.package) ? manifest.doc.package.name : undefined;
+      if (typeof name !== "string") {
+        limits.push({ file: manifest.file, kind: "not-collected", detail: "member manifest has no [package].name" });
+        continue;
+      }
+      candidates.push({ manifest, packageName: name, workspaceRoot: group.root, workspaceLints });
     }
+  }
+
+  const nameCounts = new Map<string, number>();
+  for (const { packageName } of candidates) nameCounts.set(packageName, (nameCounts.get(packageName) ?? 0) + 1);
+  const crates = candidates.map(({ manifest, packageName, workspaceRoot, workspaceLints }): PreparedCrate => {
     const directory = dirOf(manifest.file);
+    const id = nameCounts.get(packageName)! > 1 ? `${packageName}@${directory || "."}` : packageName;
     const lib = table(manifest.doc.lib) ? manifest.doc.lib : undefined;
     const libRoot = manifest.doc.lib === false ? undefined
       : typeof lib?.path === "string" ? join(directory, lib.path) : join(directory, "src/lib.rs");
     const depIdents = new Map<string, string | null>();
-    const { targetRoots, targets } = crateTargets(manifest, directory, name, libRoot, presentFiles);
-    const crateLints = collectCrateLints(manifest, name, workspaceLints, limits);
+    const { targetRoots, targets } = crateTargets(manifest, directory, packageName, libRoot, presentFiles);
+    const crateLints = collectCrateLints(manifest, id, workspaceLints, limits);
     lints.push(...crateLints.lints);
-    const crate: RustCrateFact = {
-      depIdents, directory, external: 0, hasLints: crateLints.hasLints, id: name, ...(libRoot === undefined ? {} : { libRoot }),
-      line: manifest.lineOf(["package", "name"]) ?? 1, lintsInherited: crateLints.lintsInherited, manifest: manifest.file, targetRoots, targets,
+    return {
+      crate: {
+        depIdents, directory, external: 0, hasLints: crateLints.hasLints, id, packageName,
+        ...(libRoot === undefined ? {} : { libRoot }),
+        line: manifest.lineOf(["package", "name"]) ?? 1, lintsInherited: crateLints.lintsInherited,
+        manifest: manifest.file, ...(workspaceRoot === undefined ? {} : { workspaceManifest: workspaceRoot.file }),
+        targetRoots, targets,
+      },
+      depIdents, manifest, packageName, workspaceLints, workspaceRoot,
     };
-    crates.push(crate);
-    memberByDirectory.set(crate.directory, { crate, depIdents });
-  }
+  });
+  return { crates, lints };
+};
 
-  const inherited = table(root?.doc.workspace) && table(root.doc.workspace.dependencies) ? root.doc.workspace.dependencies : {};
-  for (const { crate, depIdents } of memberByDirectory.values()) {
-    const manifest = manifests.get(crate.manifest)!;
+const resolveDependencies = (
+  crates: readonly PreparedCrate[],
+  manifests: ReadonlyMap<string, Manifest>,
+  manifestPaths: ReadonlySet<string>,
+  limits: CargoLimitEntry[],
+): { readonly dependencies: RustCrateDependencyFact[]; readonly externalDependencies: RustExternalDependencyFact[] } => {
+  const dependencies: RustCrateDependencyFact[] = [];
+  const externalDependencies: RustExternalDependencyFact[] = [];
+  const crateByDirectory = new Map(crates.map(({ crate }) => [crate.directory, crate]));
+
+  for (const prepared of crates) {
+    const { crate, depIdents, manifest } = prepared;
+    const workspace = table(prepared.workspaceRoot?.doc.workspace) ? prepared.workspaceRoot.doc.workspace : {};
+    const inherited = table(workspace.dependencies) ? workspace.dependencies : {};
     const features = table(manifest.doc.features) ? manifest.doc.features : {};
     const dependencyTables: { path: string[]; kind: DependencyKind; platform?: string; deps: Table }[] = [];
-    for (const [key, kind] of Object.entries(KINDS)) if (table(manifest.doc[key])) dependencyTables.push({ path: [key], kind, deps: manifest.doc[key] as Table });
+    for (const [key, kind] of Object.entries(KINDS)) {
+      if (table(manifest.doc[key])) dependencyTables.push({ path: [key], kind, deps: manifest.doc[key] as Table });
+    }
     for (const [platform, target] of Object.entries(table(manifest.doc.target) ? manifest.doc.target : {})) {
       if (!table(target)) continue;
-      for (const [key, kind] of Object.entries(KINDS)) if (table(target[key])) dependencyTables.push({ path: ["target", platform, key], kind, platform, deps: target[key] as Table });
+      for (const [key, kind] of Object.entries(KINDS)) {
+        if (table(target[key])) dependencyTables.push({ path: ["target", platform, key], kind, platform, deps: target[key] as Table });
+      }
     }
     for (const entry of dependencyTables) for (const [alias, raw] of Object.entries(entry.deps)) {
       const spec = table(raw) ? raw : {};
@@ -119,12 +161,12 @@ const buildGroup = (
         limits.push({ file: manifest.file, line, kind: "not-collected", detail: `${alias} inherits from [workspace.dependencies], which has no such entry` });
         continue;
       }
-      const packageName = String(spec.package ?? source.package ?? alias);
+      const dependencyName = String(spec.package ?? source.package ?? alias);
       const enabledBy = Object.entries(features).filter(([, values]) => Array.isArray(values) && values.some((value) =>
         value === alias || value === `dep:${alias}` || String(value).startsWith(`${alias}/`))).map(([feature]) => feature);
       const pathValue = typeof spec.path === "string" ? spec.path : spec.workspace === true && typeof source.path === "string" ? source.path : undefined;
-      const base = pathValue !== undefined && spec.path === pathValue ? crate.directory : root ? dirOf(root.file) : crate.directory;
-      const target = pathValue === undefined ? undefined : memberByDirectory.get(join(base, pathValue))?.crate;
+      const base = spec.path === pathValue ? crate.directory : prepared.workspaceRoot ? dirOf(prepared.workspaceRoot.file) : crate.directory;
+      const target = pathValue === undefined ? undefined : crateByDirectory.get(join(base, pathValue));
       if (target === undefined) {
         const targetManifest = pathValue === undefined ? undefined : join(join(base, pathValue), "Cargo.toml");
         if (targetManifest !== undefined && manifestPaths.has(targetManifest) && !manifests.has(targetManifest)) {
@@ -134,14 +176,14 @@ const buildGroup = (
           crate.external += 1;
           externalDependencies.push({
             alias: ident, file: manifest.file, from: crate.id, fromManifest: manifest.file, kind: entry.kind, line,
-            ...(spec.optional === true ? { optional: { features: enabledBy } } : {}), packageName,
+            ...(spec.optional === true ? { optional: { features: enabledBy } } : {}), packageName: dependencyName,
             ...(entry.platform === undefined ? {} : { platform: entry.platform }),
           });
         }
         continue;
       }
-      if (packageName !== target.id) {
-        limits.push({ file: manifest.file, line, kind: "not-collected", detail: `${alias} path dependency names ${packageName}, but resolves to ${target.id}` });
+      if (dependencyName !== target.packageName) {
+        limits.push({ file: manifest.file, line, kind: "not-collected", detail: `${alias} path dependency names ${dependencyName}, but resolves to ${target.id}` });
         continue;
       }
       depIdents.set(ident, target.id);
@@ -150,7 +192,7 @@ const buildGroup = (
         fromManifest: manifest.file, toManifest: target.manifest, alias: ident });
     }
   }
-  return { crates, dependencies, externalDependencies, lints };
+  return { dependencies, externalDependencies };
 };
 
 /** Missing parser is reported separately so Rust source facts can still be collected. */
@@ -178,39 +220,20 @@ export const buildRustCargoFacts = (files: SnapshotFileSystem): RustCargoFacts |
   for (const limit of files.provenance.limits) {
     if (limit.kind !== "directory" && isCargoToml(limit.path) && !uncapturedManifests.has(limit.path)) {
       uncapturedManifests.add(limit.path);
+      manifestPaths.add(limit.path);
       limits.push({ file: limit.path, kind: "not-collected", detail: `Cargo manifest was not captured (${limit.reason})` });
     }
   }
 
   const workspaceRoots = [...manifests.values()].filter(({ doc }) => table(doc.workspace));
-  const workspaceDirectories = new Set(workspaceRoots.map(({ file }) => dirOf(file)));
-
-  if (workspaceRoots.length > 0) {
-    const built = workspaceRoots.map((root) => {
-      const workspace = table(root.doc.workspace) ? root.doc.workspace : {};
-      const patterns = Array.isArray(workspace.members) ? workspace.members.map(String) : [];
-      const excludes = Array.isArray(workspace.exclude) ? workspace.exclude.map((entry) => globRegex(join(dirOf(root.file), String(entry)))) : [];
-      const memberFiles = new Set<string>();
-      if (table(root.doc.package)) memberFiles.add(root.file);
-      for (const pattern of patterns) {
-        const memberDir = join(dirOf(root.file), pattern);
-        const matcher = globRegex(memberDir ? `${memberDir}/Cargo.toml` : "Cargo.toml");
-        const hits = paths.filter((file) => {
-          if (workspaceDirectories.has(dirOf(file)) && file !== root.file) return false;
-          const directory = dirOf(file);
-          return matcher.test(file) && !excludes.some((exclude) => exclude.test(directory) || exclude.test(`${directory}/entry`));
-        });
-        if (hits.length === 0) limits.push({ file: root.file, line: root.lineOf(["workspace", "members"]), kind: "not-collected", detail: `member "${pattern}" matches no captured Cargo.toml` });
-        for (const hit of hits) memberFiles.add(hit);
-      }
-      return { root, ...buildGroup(root, [...memberFiles].flatMap((file) => manifests.get(file) ?? []), manifests, manifestPaths, presentFiles, limits) };
-    });
-    const primary = built.sort((left, right) => right.crates.length - left.crates.length ||
-      left.root.file.split("/").length - right.root.file.split("/").length || left.root.file.localeCompare(right.root.file))[0]!;
-    return { crates: primary.crates, dependencies: primary.dependencies, externalDependencies: primary.externalDependencies, lints: primary.lints, limits };
-  }
-
-  const standalone = [...manifests.values()].filter(({ doc }) => table(doc.package));
-  const group = buildGroup(undefined, standalone, manifests, manifestPaths, presentFiles, limits);
-  return { crates: group.crates, dependencies: group.dependencies, externalDependencies: group.externalDependencies, lints: group.lints, limits };
+  const groups = discoverCargoCrateGroups(workspaceRoots, manifests, manifestPaths, limits);
+  const prepared = prepareCrates(groups, presentFiles, limits);
+  const resolved = resolveDependencies(prepared.crates, manifests, manifestPaths, limits);
+  return {
+    crates: prepared.crates.map(({ crate }) => crate),
+    dependencies: resolved.dependencies,
+    externalDependencies: resolved.externalDependencies,
+    lints: prepared.lints,
+    limits,
+  };
 };

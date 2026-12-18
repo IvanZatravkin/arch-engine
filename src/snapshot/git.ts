@@ -10,7 +10,14 @@ export const runGitCapture = (
   args: readonly string[],
   options: { readonly input?: string; readonly maxBuffer?: number; readonly timeout?: number } = {},
 ): Buffer =>
-  execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", repository, ...args], {
+  execFileSync("git", [
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-C", repository,
+    ...args,
+  ], {
     encoding: undefined,
     env: {
       ...process.env,

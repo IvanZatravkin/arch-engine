@@ -9,7 +9,14 @@ const node_child_process_1 = require("node:child_process");
 const node_path_1 = __importDefault(require("node:path"));
 const capture_1 = require("./capture");
 const snapshot_1 = require("./snapshot");
-const runGitCapture = (repository, args, options = {}) => (0, node_child_process_1.execFileSync)("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", repository, ...args], {
+const runGitCapture = (repository, args, options = {}) => (0, node_child_process_1.execFileSync)("git", [
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-C", repository,
+    ...args,
+], {
     encoding: undefined,
     env: {
         ...process.env,

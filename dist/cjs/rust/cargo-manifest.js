@@ -3,9 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.parseManifest = exports.keyLines = exports.crateTargets = exports.join = exports.dirOf = exports.table = void 0;
+exports.isReadableManifest = exports.parseManifest = exports.keyLines = exports.crateTargets = exports.join = exports.dirOf = exports.table = void 0;
 /** Purpose: Parse Cargo TOML manifests and resolve target paths from snapshot metadata. */
 const node_path_1 = __importDefault(require("node:path"));
+const toml_1 = require("../core/toml");
 const TARGET_KINDS = ["lib", "bin", "test", "example", "bench"];
 const TARGET_DIRS = {
     bench: "benches", bin: "src/bin", example: "examples", test: "tests",
@@ -90,3 +91,10 @@ const parseManifest = (parser, file, text, limits) => {
     }
 };
 exports.parseManifest = parseManifest;
+/** True when the manifest was captured and parses, whether or not it declares a package. */
+const isReadableManifest = (files, file) => {
+    const parser = (0, toml_1.loadTomlParser)();
+    const text = files.text(file);
+    return parser !== undefined && text !== undefined && (0, exports.parseManifest)(parser, file, text, []) !== undefined;
+};
+exports.isReadableManifest = isReadableManifest;

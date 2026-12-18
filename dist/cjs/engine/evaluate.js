@@ -15,11 +15,12 @@ const apply = (store, step, input) => {
     const set = input ?? [];
     switch (step[0]) {
         case "files": {
-            const arg = typeof step[1] === "string" ? { glob: step[1] } : step[1] ?? {};
-            const pattern = arg.glob === undefined ? undefined : (0, source_globs_1.globRegex)(arg.glob);
+            const filter = (0, capture_limits_1.filesStepFilter)(step);
+            const patterns = filter.globs?.map(source_globs_1.globRegex);
             const modules = input === undefined ? store.ofKind("module") : (0, evaluate_relations_1.modulesOf)(store, set);
-            return (0, evaluate_relations_1.ordered)(modules.filter(({ attrs, location, subkind }) => (pattern === undefined || pattern.test(location.file)) && (arg.kind === undefined || subkind === arg.kind) &&
-                (arg.crate === undefined || attrs?.crate === arg.crate)));
+            return (0, evaluate_relations_1.ordered)(modules.filter(({ attrs, location, subkind }) => (patterns === undefined || patterns.some((pattern) => pattern.test(location.file))) &&
+                (filter.kind === undefined || subkind === filter.kind) &&
+                (filter.crate === undefined || attrs?.crate === filter.crate)));
         }
         case "repositoryFiles": {
             const pattern = step[1] === undefined ? undefined : (0, source_globs_1.globRegex)(step[1]);
@@ -43,8 +44,7 @@ const apply = (store, step, input) => {
             return (0, evaluate_relations_1.ordered)((0, evaluate_relations_1.ofKind)(store, input, "member").filter(({ name }) => step[1]?.name === undefined || name === step[1].name));
         case "sites": {
             const arg = step[1] ?? {};
-            return (0, evaluate_relations_1.ordered)((0, evaluate_relations_1.ofKind)(store, input, "site").filter((site) => (arg.kind === undefined || site.subkind === arg.kind) && (arg.text === undefined || site.text === arg.text) &&
-                (arg.textIncludes === undefined || site.text?.includes(arg.textIncludes) === true) &&
+            return (0, evaluate_relations_1.ordered)((0, evaluate_relations_1.ofKind)(store, input, "site").filter((site) => (0, evaluate_relations_1.siteMatches)(site, arg) &&
                 (arg.target === undefined || (0, evaluate_relations_1.targetsOf)(store, site, arg.target).length > 0)));
         }
         case "targets": return (0, evaluate_relations_1.ordered)(set.flatMap((entity) => [

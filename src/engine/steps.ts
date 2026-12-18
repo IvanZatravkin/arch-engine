@@ -32,7 +32,7 @@ export interface OrderByArg { readonly attr: string; readonly direction: "asc" |
 export type LimitArg = number;
 
 interface StepArgs {
-  files: string | FilesArg;
+  files: string | readonly string[] | FilesArg;
   repositoryFiles: string;
   declarations: DeclarationsArg;
   packages: PackagesArg;
@@ -60,6 +60,7 @@ export interface QueryJson { readonly v: 1; readonly steps: readonly Step[] }
 
 type Check = (value: unknown) => boolean;
 const text: Check = (value) => typeof value === "string";
+const nonEmptyStrings: Check = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 const flag: Check = (value) => typeof value === "boolean";
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,7 +71,7 @@ const scalars: Check = (value) => record(value) && Object.values(value).every((i
 
 /** `first`: "only" must open the query, "never" needs a set to work on, "any" works either way. */
 const specs: Readonly<Record<StepName, { readonly first: "any" | "never" | "only"; readonly arg?: Check; readonly required?: true }>> = {
-  files: { arg: (value) => text(value) || shape({ crate: text, glob: text, kind: text })(value), first: "any" },
+  files: { arg: (value) => text(value) || nonEmptyStrings(value) || shape({ crate: text, glob: text, kind: text })(value), first: "any" },
   repositoryFiles: { arg: text, first: "only" },
   packages: { arg: shape({ glob: text, kind: text, name: text }), first: "any" },
   declarations: { arg: shape({ exported: flag, kind: text, name: text, qualifiedName: text }), first: "any" },

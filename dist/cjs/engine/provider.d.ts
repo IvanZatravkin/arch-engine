@@ -1,10 +1,14 @@
+import { LANGUAGE_REGISTRY, type LanguageCollectorKind } from "../languages";
 import type { FactCatalog, FactKey, QueryContext, SourceModuleInput } from "../querying";
 import { isExcludedPath } from "../querying/project-options";
 import type { SnapshotFileSystem } from "../snapshot/filesystem";
 import type { EngineExtensionInput } from "./extensions";
 import type { ProviderOutput } from "./store";
 /** One language's collection over a snapshot. The engine joins providers; it never narrows what they collect. */
-export type EngineProviderName = "rust" | "typescript" | "wgsl" | "python" | "go" | "yaml";
+export type BuiltInProviderName = Extract<(typeof LANGUAGE_REGISTRY)[number], {
+    readonly collector: Exclude<LanguageCollectorKind, "none">;
+}>["id"];
+export type EngineProviderName = BuiltInProviderName | (string & {});
 export declare const excluded: string[];
 export declare const providerGlobs: Readonly<Record<EngineProviderName, readonly string[]>>;
 export declare const isDeclarationFile: (filePath: string) => boolean;

@@ -2,7 +2,7 @@
 import { globRegex } from "../core/source-globs";
 
 import type { ConsumerRelationKind, Entity, Relation, RelationKind } from "./schema";
-import type { Step } from "./steps";
+import type { SitesArg, Step } from "./steps";
 import type { Store } from "./store";
 
 export const TARGETS: readonly RelationKind[] = ["calls", "constructs", "references", "type-references"];
@@ -76,6 +76,11 @@ export const importSources = (store: Store, input: readonly Entity[], external: 
   ...modulesOf(store, input),
   ...(external === true ? input.filter(({ kind, attrs }) => kind === "package" && attrs?.external === true) : []),
 ];
+
+export const siteMatches = (site: Entity, arg: SitesArg): boolean =>
+  (arg.kind === undefined || site.subkind === arg.kind) &&
+  (arg.text === undefined || site.text === arg.text) &&
+  (arg.textIncludes === undefined || site.text?.includes(arg.textIncludes) === true);
 
 export const importRelationsForSites = (store: Store, sites: readonly Entity[]): Relation[] =>
   sites.flatMap((site) => store.bySite(site.id, IMPORTS));

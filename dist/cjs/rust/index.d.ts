@@ -3,13 +3,16 @@ import { type RustSyntaxFact } from "./facts";
 import { type RustCrateInput, type RustCrateUseDependency } from "./modules";
 import { type RustParser } from "./syntax";
 export { RUST_PARSER_ASSET, rustParserWasmPath } from "./wasm";
+export { collectRustCrateTree } from "./crate-tree";
+export type { RustCrateTree, RustTreeAnchor, RustTreeCrate, RustTreeDependency, RustTreeLimit, RustTreeLimitKind, RustTreeModule, RustTreeUse, RustTreeWorkspace, } from "./crate-tree";
 export { collectRustArchitectureFacts, createRustArchitectureQuery, rustArchitectureFactsKey } from "./architecture";
 export type { RustArchitectureDeclaration, RustArchitectureFileFacts, RustArchitectureLimit, RustArchitectureSite, RustArchitectureSpan } from "./architecture";
 export type { RustArchitectureOptions } from "./architecture";
 export type { RustArchitectureDeclarationKind, RustArchitectureMember, RustInitializerKind, RustLintAttributeKind, RustModuleMetrics, RustTypeContext, RustVariantKind, RustVisibility, } from "./architecture/support";
 export type { RustCrateRootKind, RustUseResolution, RustUseSiteFact } from "../querying/source-tree-facts";
+export type { RustCallResolutionFact } from "./call-resolution";
 export { type RustStringLiteralFact, type RustSyntaxFact, type RustTestModuleFact } from "./facts";
-export { type RustParser, type RustSyntaxNode } from "./syntax";
+export { type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
 /** Key of the facts read by `createRustSyntaxQuery`. */
 export declare const rustSyntaxFactsKey: import("../querying").FactKey<RustSyntaxFact>;
 export declare const collectRustParseLimits: (parser: RustParser, context: import("../querying").QueryContext) => readonly {

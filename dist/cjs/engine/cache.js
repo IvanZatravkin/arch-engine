@@ -35,7 +35,7 @@ const storeCacheKey = (provenance, providers) => {
         fingerprint: provenance.snapshot.fingerprint,
         providers: providerKeys,
         root: provenance.snapshot.root,
-        v: 5,
+        v: 6,
         ...(provenance.snapshot.captureDigests === undefined ? {} : {
             captureDigests: provenance.snapshot.captureDigests, revision: provenance.snapshot.revision, evidenceVersion: 1,
         }),
@@ -180,7 +180,7 @@ const buildStoreFromOutputs = (files, outputs) => {
 };
 exports.buildStoreFromOutputs = buildStoreFromOutputs;
 const hydratePayload = (files, cacheKey, payload) => {
-    if (payload.v !== 5 || payload.key !== cacheKey)
+    if (payload.v !== 6 || payload.key !== cacheKey)
         return undefined;
     try {
         const outputs = payload.outputs.map(exports.deserialiseProviderOutput);
@@ -228,7 +228,7 @@ const persistCachedStore = (files, cacheKey, instance, outputs, catalogEntries, 
         catalogs: catalogEntries,
         key: cacheKey,
         outputs: outputs.map(exports.serialiseProviderOutput),
-        v: 5,
+        v: 6,
     };
     if (cache === undefined) {
         (0, exports.setProcessCachedPayload)(cacheKey, payload);

@@ -5,7 +5,11 @@ export type { CargoLintLevel, CargoLintScope, RustCargoLintFact };
 export type { DependencyKind, RustCrateTarget, RustCrateTargetKind };
 export interface RustCrateFact {
     readonly id: string;
+    /** Bare `[package].name`, even when `id` is compound to disambiguate packages. */
+    readonly packageName: string;
     readonly manifest: string;
+    /** The workspace manifest that owns this package, when it belongs to a workspace. */
+    readonly workspaceManifest?: string;
     readonly line: number;
     external: number;
     readonly directory: string;

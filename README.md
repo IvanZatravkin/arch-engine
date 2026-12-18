@@ -59,7 +59,7 @@ node dist/cjs/cli/main.js query --dir examples/05-query-gallery/fixtures \
 }
 ```
 
-Rust needs the optional `web-tree-sitter` package, and crate names also need `toml-eslint-parser`. A checkout installs both.
+Rust uses the bundled `tree-sitter-rust` grammar and `web-tree-sitter`, and crate names also need the optional `toml-eslint-parser` package. A checkout installs both.
 
 ### Which added files have the most churn, and which functions are hot?
 
@@ -162,25 +162,26 @@ node dist/cjs/cli/main.js query --dir examples/01-worker-reachability/fixtures/u
 }
 ```
 
-The same holds for facts a language does not collect. Rust call sites are syntax only, so asking what they resolve to returns a `not-collected` limit rather than an empty success:
+Rust resolves bare and qualified function and macro calls through captured crate, module, and `use` paths. This query asks about a method call, which remains unresolved with reason `dispatch`, so it returns no resolved target. Target filters match resolved relations only; zero resolved targets does not rule out unresolved calls. `rustc` and `clippy` remain the authority on semantic resolution:
 
 ```sh
 node dist/cjs/cli/main.js query --dir examples/02-rust-hot-loop/fixtures/hot-loop --expect 0 \
   '{"v":1,"steps":[["files","src/**"],["sites",{"kind":"call","text":"device.create_pipeline"}],["targets",{"kind":"calls"}]]}'
 ```
 
-## Six languages
+## Seven languages
 
 | Language | What it collects | Needs |
 | --- | --- | --- |
 | TypeScript / JavaScript | Modules, imports, declarations, calls and type references, resolved by the TypeScript compiler | a `tsconfig.json` |
-| Rust | Modules, `use` edges, Cargo crates and workspace dependencies, syntactic call sites, `unsafe`, lint attrs and `#[ignore]` tests | bundled tree-sitter-rust grammar; optional `web-tree-sitter` and `toml-eslint-parser` |
+| Rust | Modules, `use` edges, Cargo crates and workspace dependencies, syntactic call sites and resolved bare/qualified function and macro calls, `unsafe`, lint attrs and `#[ignore]` tests | bundled `tree-sitter-rust` grammar and `web-tree-sitter`; optional `toml-eslint-parser` |
 | WGSL | Shader declarations, Naga 30 IR, and opt-in captured-fragment composition | bundled Naga bridge (nothing extra) |
-| Python | Declarations, classes, methods and class fields | optional `web-tree-sitter` and `tree-sitter-python` |
-| Go | Declarations, methods and named struct fields | optional `web-tree-sitter` and `tree-sitter-go` |
+| Python | Declarations, classes, methods, fields, syntactic import/call/literal sites, and scope-resolved import/call relations | bundled `tree-sitter-python` grammar and `web-tree-sitter` |
+| Go | Declarations, methods, struct fields, and syntactic import/call/literal sites | bundled `tree-sitter-go` grammar and `web-tree-sitter` |
+| Ruby | Modules, classes, methods, constants, and syntactic import/call/literal sites | bundled `tree-sitter-ruby` grammar and `web-tree-sitter` |
 | YAML | Keys and list items with their paths and locations | nothing extra |
 
-Missing optional parsers surface as `not-collected` limits in the answer, never as empty zeros.
+Missing optional parsers or languages without installed grammars surface as `not-collected` limits in the answer, never as empty zeros.
 
 ## Rules that show what they cover
 
@@ -223,8 +224,8 @@ const callers = engine.query()
 ## What it does not do
 
 - **It does not run your code.** Everything is static. Dynamic imports with computed paths, uncaptured files, and missing parsers appear as `limits`.
-- **Rust call sites match syntactic callee text only; targets are not resolved.** `targets({ kind: "calls" })` and `target:` filters report `not-collected`; `rustc` and `clippy` remain the authority on what a call refers to.
-- **Python and Go collect declarations only.** Neither collects import or call relations yet.
+- **Rust call resolution is static and partial.** Bare and qualified function and macro calls resolve through captured crate, module, and `use` paths; method and expression calls can remain unresolved with reason `dispatch`.
+- **Python resolves scope-aware imports and calls.** Go and Ruby collect syntactic sites only, so their import and call target relations report `not-collected`.
 - **It ships no default rules.** Rules, thresholds, and accepted exceptions belong to your project.
 
 ## Status and licence

@@ -1,7 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Store = void 0;
-const codePath = /\.(?:[cm]?[jt]sx?|rs|py|go|wgsl|wesl|ya?ml)$/iu;
+const languages_1 = require("../languages");
+const escapeExtension = (extension) => extension.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const codePath = new RegExp(`\\.(?:${(0, languages_1.allSourceExtensions)().map(escapeExtension).join("|")})$`, "iu");
 class Store {
     provenance;
     repository;

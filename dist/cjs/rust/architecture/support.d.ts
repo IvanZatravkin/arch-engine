@@ -110,6 +110,8 @@ export interface RustArchitectureFileFacts {
     readonly limits: readonly RustArchitectureLimit[];
 }
 export declare const allFamilies: readonly ["site:call", "site:unsafe", "site:lint-attribute", "site:ignored-test", "site:type-reference", "site:initializer", "member", "rust:architecture"];
+export declare const sameNode: (left: RustSyntaxNode, right: RustSyntaxNode) => boolean;
+export declare const expressionMacro: (node: RustSyntaxNode, parent: RustSyntaxNode | undefined, grandparent: RustSyntaxNode | undefined) => boolean;
 export declare const spanOf: (node: RustSyntaxNode, filePath: string, start?: RustSyntaxNode) => RustArchitectureSpan;
 export declare const namedParts: (node: RustSyntaxNode) => readonly RustSyntaxNode[];
 export declare const calleeName: (node: RustSyntaxNode) => string;

@@ -250,7 +250,7 @@ describe("store cache extensions and CLI roots", () => {
     };
     const result = openEngine(snapshot, { cache, providers: [counted] }).query().files("src/lib.rs")
       .sites({ kind: "call", text: "target" }).targets({ kind: "calls" }).expect(1);
-    expect([collections, result.count, result.ok, result.limits.map(({ kind }) => kind)]).toEqual([1, 0, false, ["not-collected"]]);
+    expect([collections, result.count, result.ok, result.limits.map(({ kind }) => kind)]).toEqual([1, 1, true, []]);
   });
 
   it("uses the Git checkout root when the CLI starts below it and persists Rust disk cache", async () => {
@@ -269,12 +269,12 @@ describe("store cache extensions and CLI roots", () => {
       const allowed = parseFlags(["--dir", nested, "--cache-dir", cacheDir], ["--dir", "--cache-dir"], []);
       const first = await openInput(allowed);
       expect(first.engine.query().declarations({ name: "b" }).one().name).toBe("b");
-      const files = fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json"));
+      const files = fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json.gz"));
       expect(files).toHaveLength(1);
       clearStoreCache();
       const second = await openInput(allowed);
       expect(second.engine.query().declarations({ name: "b" }).one().name).toBe("b");
-      expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json"))).toEqual(files);
+      expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json.gz"))).toEqual(files);
     } finally {
       fs.rmSync(repoDir, { force: true, recursive: true });
       fs.rmSync(cacheDir, { force: true, recursive: true });

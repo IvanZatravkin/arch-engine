@@ -24,7 +24,7 @@ export interface CachedProviderPayload {
 export type CachedCatalogEntries = readonly (readonly [string, readonly unknown[]])[];
 
 export interface CachedStorePayload {
-  readonly v: 5;
+  readonly v: 6;
   readonly key: string;
   readonly outputs: readonly CachedProviderPayload[];
   readonly catalogs: readonly CachedCatalogEntries[];
@@ -73,7 +73,7 @@ export const storeCacheKey = (
     fingerprint: provenance.snapshot.fingerprint,
     providers: providerKeys,
     root: provenance.snapshot.root,
-    v: 5,
+    v: 6,
     ...(provenance.snapshot.captureDigests === undefined ? {} : {
       captureDigests: provenance.snapshot.captureDigests, revision: provenance.snapshot.revision, evidenceVersion: 1,
     }),
@@ -224,7 +224,7 @@ export const buildStoreFromOutputs = (files: SnapshotFileSystem, outputs: readon
 };
 
 const hydratePayload = (files: SnapshotFileSystem, cacheKey: string, payload: CachedStorePayload): CachedStoreInstance | undefined => {
-  if (payload.v !== 5 || payload.key !== cacheKey) return undefined;
+  if (payload.v !== 6 || payload.key !== cacheKey) return undefined;
   try {
     const outputs = payload.outputs.map(deserialiseProviderOutput);
     const catalogs = payload.catalogs.map((entries) => catalogFromEntries(files.provenance, entries));
@@ -282,7 +282,7 @@ export const persistCachedStore = (
     catalogs: catalogEntries,
     key: cacheKey,
     outputs: outputs.map(serialiseProviderOutput),
-    v: 5,
+    v: 6,
   };
   if (cache === undefined) {
     setProcessCachedPayload(cacheKey, payload);

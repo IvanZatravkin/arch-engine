@@ -123,7 +123,7 @@ export const resolveModulePrefix = (
   } else if (!leadingRoot && mod.children.has(first)) cur = mod.children.get(first);
   else if (!leadingRoot && mod.unmodelledChildren.has(first)) {
     return { kind: "outcome", outcome: { kind: "unresolved", reason: mod.unmodelledChildren.get(first) } };
-  } else if (crate !== undefined && first === crateIdent(crate.id) && ctx.libRootByManifest.has(crate.manifest)) {
+  } else if (crate !== undefined && first === crateIdent(crate.name ?? crate.id) && ctx.libRootByManifest.has(crate.manifest)) {
     cur = ctx.libRootByManifest.get(crate.manifest);
   } else if (mod.crateManifest !== undefined && ctx.dependencies.some(({ fromManifest, alias }) => fromManifest === mod.crateManifest && alias === first)) {
     const dep = ctx.dependencies.find(({ fromManifest, alias }) => fromManifest === mod.crateManifest && alias === first)!;
@@ -162,6 +162,40 @@ export const resolveModulePrefix = (
     idx += 1;
   }
   return { current, kind: "module", rem: clean.slice(idx) };
+};
+
+export const recordResolvedImport = (
+  mod: ModNode,
+  localName: string,
+  pub: boolean,
+  moduleScope: boolean,
+  scopeKey: string,
+  res: Extract<UseOutcome, { readonly kind: "local" | "unverified" | "external" }>,
+): boolean => {
+  if (res.kind === "external") {
+    if (!pub || mod.reexportedExternalItems.has(localName)) return false;
+    mod.reexportedExternalItems.add(localName);
+    return true;
+  }
+  let changed = false;
+  const isModule = res.kind === "local" && res.isModuleTarget;
+  const imports = moduleScope ? mod.importedSymbols : (mod.scopedImportedSymbols.get(scopeKey) ?? new Map());
+  const next = {
+    isModule, itemName: res.kind === "local" ? (res.itemName ?? localName) : res.name,
+    targetId: res.target.id, ...(res.kind === "unverified" ? { unverified: true } : {}),
+  };
+  const prev = imports.get(localName);
+  // Keep the first resolved binding so #[cfg]-alternate duplicate `use` items do not oscillate across fixpoint passes.
+  if (prev === undefined || (prev.unverified && !next.unverified)) {
+    imports.set(localName, next);
+    changed = true;
+  }
+  if (!moduleScope) mod.scopedImportedSymbols.set(scopeKey, imports);
+  if (pub && isModule && moduleScope && !mod.reexportedModules.has(localName)) {
+    mod.reexportedModules.set(localName, res.target);
+    changed = true;
+  }
+  return changed;
 };
 
 export interface UseEmissionSink {

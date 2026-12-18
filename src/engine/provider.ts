@@ -1,7 +1,8 @@
 /** Purpose: Define provider contracts and shared snapshot scope for engine providers. */
 import path from "node:path";
 
-import { filesForPattern, globRegex, isExcludedDirectory, SOURCE_GLOB } from "../core/source-globs";
+import { filesForPattern, globRegex, isExcludedDirectory } from "../core/source-globs";
+import { LANGUAGE_REGISTRY, getLanguage, type LanguageCollectorKind } from "../languages";
 import type { FactCatalog, FactKey, QueryContext, SourceModuleInput } from "../querying";
 import { isExcludedPath } from "../querying/project-options";
 import type { SnapshotFileSystem } from "../snapshot/filesystem";
@@ -9,20 +10,21 @@ import type { EngineExtensionInput } from "./extensions";
 import type { ProviderOutput } from "./store";
 
 /** One language's collection over a snapshot. The engine joins providers; it never narrows what they collect. */
-export type EngineProviderName = "rust" | "typescript" | "wgsl" | "python" | "go" | "yaml";
+export type BuiltInProviderName = Extract<(typeof LANGUAGE_REGISTRY)[number], { readonly collector: Exclude<LanguageCollectorKind, "none"> }>["id"];
+export type EngineProviderName = BuiltInProviderName | (string & {});
 
 export const excluded = ["dist", "target"];
-export const providerGlobs: Readonly<Record<EngineProviderName, readonly string[]>> = {
-  go: ["**/*.go"], python: ["**/*.py"], rust: ["**/*.rs"], typescript: [SOURCE_GLOB],
-  wgsl: ["**/*.{wgsl,wesl}"], yaml: ["**/*.{yaml,yml}"],
-};
+export const providerGlobs: Readonly<Record<EngineProviderName, readonly string[]>> = Object.fromEntries(
+  LANGUAGE_REGISTRY.map((entry) => [entry.id, entry.sourceGlobs]),
+) as Readonly<Record<EngineProviderName, readonly string[]>>;
 
 export const isDeclarationFile = (filePath: string): boolean => /\.d\.[cm]?ts$/u.test(filePath);
 
 export { isExcludedPath };
 
 export const isProviderInput = (name: EngineProviderName, filePath: string): boolean =>
-  providerGlobs[name].some((glob) => globRegex(glob).test(filePath)) && !isExcludedDirectory(path.posix.dirname(filePath), excluded);
+  (providerGlobs[name] ?? getLanguage(name)?.sourceGlobs ?? []).some((glob) => globRegex(glob).test(filePath)) &&
+  !isExcludedDirectory(path.posix.dirname(filePath), excluded);
 
 export const isProviderSource = (name: EngineProviderName, filePath: string): boolean =>
   isProviderInput(name, filePath) && (name !== "typescript" || !isDeclarationFile(filePath));

@@ -1,12 +1,12 @@
 /** Purpose: Run a step list over the store: the set after each step, its limits, and what an empty step would find unnarrowed. */
 import { globRegex } from "../core/source-globs";
 
-import { filesStepMatcher } from "./capture-limits";
+import { filesStepFilter, filesStepMatcher } from "./capture-limits";
 import { QueryError } from "./errors";
 import {
   IMPORTS, IMPORT_SITE_KINDS, TARGETS, consumerRelations, crateDependencies, follow, importFilter,
   importRelationsForSites, importSources, isReverseStep, modulesOf, ofKind, ordered, reachable,
-  relationMatchesRole, targetsOf, walked,
+  relationMatchesRole, siteMatches, targetsOf, walked,
 } from "./evaluate-relations";
 import { isDeclarationFile } from "./provider";
 import { collectLimits, eligibleFor, stepLimits } from "./limits";
@@ -28,12 +28,13 @@ const apply = (store: Store, step: Step, input: readonly Entity[] | undefined): 
   const set = input ?? [];
   switch (step[0]) {
     case "files": {
-      const arg = typeof step[1] === "string" ? { glob: step[1] } : step[1] ?? {};
-      const pattern = arg.glob === undefined ? undefined : globRegex(arg.glob);
+      const filter = filesStepFilter(step as Extract<Step, readonly ["files", ...unknown[]]>);
+      const patterns = filter.globs?.map(globRegex);
       const modules = input === undefined ? store.ofKind("module") : modulesOf(store, set);
       return ordered(modules.filter(({ attrs, location, subkind }) =>
-        (pattern === undefined || pattern.test(location.file)) && (arg.kind === undefined || subkind === arg.kind) &&
-        (arg.crate === undefined || attrs?.crate === arg.crate)));
+        (patterns === undefined || patterns.some((pattern) => pattern.test(location.file))) &&
+        (filter.kind === undefined || subkind === filter.kind) &&
+        (filter.crate === undefined || attrs?.crate === filter.crate)));
     }
     case "repositoryFiles": {
       const pattern = step[1] === undefined ? undefined : globRegex(step[1]);
@@ -61,8 +62,7 @@ const apply = (store: Store, step: Step, input: readonly Entity[] | undefined): 
     case "sites": {
       const arg = step[1] ?? {};
       return ordered(ofKind(store, input, "site").filter((site) =>
-        (arg.kind === undefined || site.subkind === arg.kind) && (arg.text === undefined || site.text === arg.text) &&
-        (arg.textIncludes === undefined || site.text?.includes(arg.textIncludes) === true) &&
+        siteMatches(site, arg) &&
         (arg.target === undefined || targetsOf(store, site, arg.target).length > 0)));
     }
     case "targets": return ordered(set.flatMap((entity) => [

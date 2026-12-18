@@ -7,6 +7,7 @@ exports.loadRustModules = exports.useEdges = exports.resolveRustUses = void 0;
 /** Purpose: Build the Rust module tree from `mod` declarations and resolve `use` paths to module files. */
 const node_path_1 = __importDefault(require("node:path"));
 const querying_1 = require("../querying");
+const cargo_manifest_1 = require("./cargo-manifest");
 const module_paths_1 = require("./module-paths");
 const syntax_1 = require("./syntax");
 var uses_1 = require("./uses");
@@ -19,6 +20,15 @@ Object.defineProperty(exports, "useEdges", { enumerable: true, get: function () 
  */
 const crateRootFile = /(?:^|\/)src\/(?:lib\.rs|main\.rs|bin\/[^/]+\.rs|bin\/[^/]+\/main\.rs)$|^(?!.*(?:^|\/)src\/)(?:.*\/)?(?:tests|benches|examples)\/[^/]+\.rs$/u;
 const pathAttribute = /^#\[\s*path\s*=\s*"([^"]*)"\s*\]$/u;
+const isCargoManifest = (file) => file === "Cargo.toml" || file.endsWith("/Cargo.toml");
+const ancestorCargoManifest = (filePath, manifests) => {
+    for (let directory = node_path_1.default.posix.dirname(filePath); directory !== "."; directory = node_path_1.default.posix.dirname(directory)) {
+        const manifest = `${directory}/Cargo.toml`;
+        if (manifests.has(manifest))
+            return manifest;
+    }
+    return manifests.has("Cargo.toml") ? "Cargo.toml" : undefined;
+};
 const hasRootCfgTest = (node) => node.namedChildren.some((child) => child.type === "inner_attribute_item" && (0, syntax_1.isPositiveCfgTest)(child.text));
 const declaredModules = (parent, inline, parentCfgTest = false) => {
     const containerCfgTest = parentCfgTest || hasRootCfgTest(parent);
@@ -28,9 +38,9 @@ const declaredModules = (parent, inline, parentCfgTest = false) => {
         const name = node.childForFieldName("name")?.text ?? "";
         const body = node.childForFieldName("body");
         const modCfgTest = containerCfgTest || attributes.some(syntax_1.isPositiveCfgTest);
-        if (body !== null)
-            return declaredModules(body, [...inline, name], modCfgTest);
         const pathAttr = attributes.map((text) => pathAttribute.exec(text)?.[1]).find((value) => value !== undefined);
+        if (body !== null)
+            return declaredModules(body, [...inline, { name, path: pathAttr }], modCfgTest);
         return [{ ...(0, syntax_1.positionOf)(node), inCfgTest: modCfgTest, inline, name, path: pathAttr }];
     });
 };
@@ -118,29 +128,30 @@ const loadRustModules = (context, parser, crates = [], reportLimit) => {
             ? node_path_1.default.posix.dirname(filePath)
             : filePath.slice(0, -".rs".length);
         for (const declared of declaredModules(module.tree, [])) {
-            const base = node_path_1.default.posix.join(directory, ...declared.inline);
+            const inlineNames = declared.inline.map(({ name }) => name);
+            const base = declared.inline.reduce((dir, seg, idx) => node_path_1.default.posix.join(idx === 0 && seg.path !== undefined ? node_path_1.default.posix.dirname(filePath) : dir, seg.path ?? seg.name), directory);
             const pathBase = declared.inline.length === 0 ? node_path_1.default.posix.dirname(filePath) : base;
             const candidates = declared.path === undefined
                 ? [node_path_1.default.posix.join(base, `${declared.name}.rs`), node_path_1.default.posix.join(base, declared.name, "mod.rs")]
                 : [node_path_1.default.posix.join(pathBase, declared.path)];
             const child = candidates.map((candidate) => population.get(candidate)).find((found) => found !== undefined);
             if (child === undefined) {
-                const error = (0, querying_1.diagnosticError)(`\`mod ${declared.name};\` in ${filePath} resolves to none of ${candidates.join(", ")} in the source population.`, "Every module declaration must resolve to a source file, or its uses and tests would be missing from the facts.", "Add the file, widen ArchitectureConfig.sourceGlobs to include it, or remove the declaration.");
+                const error = (0, querying_1.diagnosticError)(`\`mod ${declared.name};\` in ${filePath} resolves to none of ${candidates.join(", ")} in the source population.`, "Every module declaration must resolve to a source file, or its uses and tests would be missing from the facts.", "Add the file, widen the selected source globs to include it, or remove the declaration.");
                 if (reportLimit === undefined)
                     throw error;
                 reportLimit(filePath, error.message, candidates[0], "module");
-                if (declared.inline.length === 0)
+                if (inlineNames.length === 0)
                     module.unmodelledChildren.set(declared.name, error.message);
                 continue;
             }
             const loadedChild = load(child, module, crateRoot);
             if (loadedChild !== undefined) {
                 submoduleTargets[`${declared.line}:${declared.column}`] = loadedChild.filePath;
-                edgesForMod.push({ inCfgTest: declared.inCfgTest, suffix: [...declared.inline, declared.name].join("::"), toKey: `${crateRoot}\n${loadedChild.filePath}` });
-                if (declared.inline.length === 0)
+                edgesForMod.push({ inCfgTest: declared.inCfgTest, suffix: [...inlineNames, declared.name].join("::"), toKey: `${crateRoot}\n${loadedChild.filePath}` });
+                if (inlineNames.length === 0)
                     module.children.set(declared.name, loadedChild);
                 else
-                    inlineChildren.push({ child: loadedChild, inline: declared.inline, name: declared.name });
+                    inlineChildren.push({ child: loadedChild, inline: inlineNames, name: declared.name });
             }
         }
         return module;
@@ -218,13 +229,19 @@ const loadRustModules = (context, parser, crates = [], reportLimit) => {
     });
     const claimed = new Set(finalized.map(({ filePath }) => filePath));
     const orphans = context.sourceModules.filter(({ filePath }) => !claimed.has(filePath));
+    const cargoManifests = new Set([
+        ...context.files.listFiles(),
+        ...context.files.provenance.limits.filter(({ kind }) => kind !== "directory").map(({ path: file }) => file),
+    ].filter(isCargoManifest));
     if (orphans.length > 0) {
         for (const { filePath } of orphans) {
-            const error = (0, querying_1.diagnosticError)(`Rust source ${filePath} is not reachable from any crate root.`, "Without a `mod` path from lib.rs, main.rs or a tests/bin/bench/example file, its `crate::` and `super::` paths cannot be resolved.", "Declare the module with `mod`, or exclude the file from ArchitectureConfig.sourceGlobs.");
+            const manifest = ancestorCargoManifest(filePath, cargoManifests);
+            const unreadableManifest = manifest !== undefined && !(0, cargo_manifest_1.isReadableManifest)(context.files, manifest) ? `; ${manifest} would own it but could not be read` : "";
+            const error = (0, querying_1.diagnosticError)(`Rust source ${filePath} is not reachable from any crate root.`, "Without a `mod` path from lib.rs, main.rs or a tests/bin/bench/example file, its `crate::` and `super::` paths cannot be resolved.", "Declare the module with `mod` from a reachable module, or exclude it from capture.");
             if (reportLimit === undefined)
                 throw error;
             reportLimit(filePath, error.message, undefined, "module");
-            reportLimit(filePath, `Rust module path for ${filePath} is unknown because no captured crate root reaches it.`, undefined, "module-path");
+            reportLimit(filePath, `Rust module path for ${filePath} is unknown because no captured crate root reaches it${unreadableManifest}.`, undefined, "module-path");
         }
     }
     return finalized.sort((left, right) => left.filePath.localeCompare(right.filePath));

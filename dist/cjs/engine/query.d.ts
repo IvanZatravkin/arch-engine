@@ -25,7 +25,7 @@ export declare class Query {
     /** `observer` sees every evaluation this query and the ones built from it run. */
     constructor(store: Store, steps?: readonly Step[], observer?: ((evaluation: Evaluation) => void) | undefined);
     private step;
-    files(arg?: string | FilesArg): Query;
+    files(arg?: string | readonly string[] | FilesArg): Query;
     /** Existing non-code files, captured or not. Opens a query. */
     repositoryFiles(glob?: string): Query;
     packages(arg?: PackagesArg): Query;

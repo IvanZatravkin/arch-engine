@@ -1,5 +1,6 @@
 /** Purpose: Hold every provider's entities and relations in one indexed store the evaluator walks. */
 import type { FactProvenance } from "../snapshot";
+import { allSourceExtensions } from "../languages";
 
 import type { Entity, EntityKind, Limit, LimitScope, Relation, RelationKind } from "./schema";
 
@@ -19,7 +20,8 @@ export interface ProviderOutput {
   readonly universe: readonly string[];
 }
 
-const codePath = /\.(?:[cm]?[jt]sx?|rs|py|go|wgsl|wesl|ya?ml)$/iu;
+const escapeExtension = (extension: string): string => extension.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const codePath = new RegExp(`\\.(?:${allSourceExtensions().map(escapeExtension).join("|")})$`, "iu");
 
 export class Store {
   private readonly entityById = new Map<string, Entity>();

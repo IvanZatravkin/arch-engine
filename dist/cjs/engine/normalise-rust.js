@@ -54,7 +54,7 @@ const addRustCargo = (tree, cargo, cargoParserAvailable) => {
         certainty: "syntax", id: (0, schema_1.idOf)("rust", "package", crate.manifest, crate.id, crate.line, 1), kind: "package",
         location: { column: 1, file: crate.manifest, line: crate.line }, name: crate.id, provider: "rust", qualifiedName: crate.id, subkind: "crate",
     }));
-    const crateByKey = new Map(crates.map((crate) => [`${crate.location.file}\0${crate.name}`, crate]));
+    const crateByManifest = new Map(crates.map((crate) => [crate.location.file, crate]));
     const moduleByFile = new Map(tree.entities.filter(({ kind }) => kind === "module").map((module) => [module.location.file, module]));
     const memberships = new Map();
     for (const module of moduleByFile.values()) {
@@ -62,13 +62,13 @@ const addRustCargo = (tree, cargo, cargoParserAvailable) => {
             .sort((left, right) => right.directory.length - left.directory.length)[0];
         if (crate === undefined)
             continue;
-        const crateEntity = crates.find(({ name, location }) => name === crate.id && location.file === crate.manifest);
+        const crateEntity = crateByManifest.get(crate.manifest);
         if (crateEntity !== undefined)
             memberships.set(module.id, crateEntity);
     }
     const relations = cargo.dependencies.flatMap((dependency) => {
-        const from = crateByKey.get(`${dependency.fromManifest}\0${dependency.from}`);
-        const to = crateByKey.get(`${dependency.toManifest}\0${dependency.to}`);
+        const from = crateByManifest.get(dependency.fromManifest);
+        const to = crateByManifest.get(dependency.toManifest);
         return from === undefined || to === undefined ? [] : [{
                 attrs: { dependencyKind: dependency.kind, ...(dependency.platform === undefined ? {} : { platform: dependency.platform }),
                     ...(dependency.optional === undefined ? {} : { optional: true, features: dependency.optional.features.join(",") }) },
@@ -78,7 +78,7 @@ const addRustCargo = (tree, cargo, cargoParserAvailable) => {
     });
     const externalPackages = new Map();
     for (const dependency of cargo.externalDependencies) {
-        const from = crateByKey.get(`${dependency.fromManifest}\0${dependency.from}`);
+        const from = crateByManifest.get(dependency.fromManifest);
         if (from === undefined)
             continue;
         let externalPackage = externalPackages.get(dependency.packageName);
@@ -120,7 +120,7 @@ const addRustCargo = (tree, cargo, cargoParserAvailable) => {
             qualifiedName: `${lint.tool}::${lint.lint}`, subkind: "cargo-lint",
         };
         if (lint.scope === "crate" && lint.crate !== undefined) {
-            const crateEntity = crateByKey.get(`${lint.manifest}\0${lint.crate}`);
+            const crateEntity = crateByManifest.get(lint.manifest);
             if (crateEntity !== undefined) {
                 relations.push({ certainty: "syntax", from: crateEntity.id, kind: "contains", location: entity.location, provider: "rust", resolved: true, to: entity.id });
             }

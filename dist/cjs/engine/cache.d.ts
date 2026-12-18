@@ -16,7 +16,7 @@ export interface CachedProviderPayload {
 }
 export type CachedCatalogEntries = readonly (readonly [string, readonly unknown[]])[];
 export interface CachedStorePayload {
-    readonly v: 5;
+    readonly v: 6;
     readonly key: string;
     readonly outputs: readonly CachedProviderPayload[];
     readonly catalogs: readonly CachedCatalogEntries[];

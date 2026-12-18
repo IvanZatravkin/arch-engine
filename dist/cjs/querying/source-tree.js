@@ -11,6 +11,7 @@ const module_observations_1 = require("./module-observations");
 const review_evidence_1 = require("./review-evidence");
 const source_module_ast_1 = require("./source-module-ast");
 const source_resolution_1 = require("./source-resolution");
+const call_literals_1 = require("./call-literals");
 const symbol_relations_1 = require("./symbol-relations");
 const index_1 = require("./index");
 const isRuntimeModule = (kind) => kind === "generated" || kind === "production";
@@ -123,6 +124,7 @@ const collectSourceTree = (context) => {
         ...(relationOwners !== undefined
             ? {
                 symbolRelations: (0, symbol_relations_1.collectSymbolRelations)(sourceFiles.values(), (0, source_resolution_1.canonicalPath)(context.files, context.rootDirectory), relationOwners, context.includeEndPositions),
+                callLiterals: (0, call_literals_1.collectCallLiterals)(sourceFiles.values(), (0, source_resolution_1.canonicalPath)(context.files, context.rootDirectory), relationOwners, context.includeEndPositions),
             }
             : {}),
         unresolvedImports: moduleFacts.unresolvedImports,

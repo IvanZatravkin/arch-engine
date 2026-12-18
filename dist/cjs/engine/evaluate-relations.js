@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.walked = exports.targetsOf = exports.importRelationsForSites = exports.importSources = exports.reachable = exports.follow = exports.importFilter = exports.crateDependencies = exports.cratesFor = exports.modulesOf = exports.ofKind = exports.ordered = exports.isReverseStep = exports.relationMatchesRole = exports.consumerRelations = exports.IMPORT_SITE_KINDS = exports.EXTENSION_RELATIONS = exports.IMPORTS = exports.TARGETS = void 0;
+exports.walked = exports.targetsOf = exports.importRelationsForSites = exports.siteMatches = exports.importSources = exports.reachable = exports.follow = exports.importFilter = exports.crateDependencies = exports.cratesFor = exports.modulesOf = exports.ofKind = exports.ordered = exports.isReverseStep = exports.relationMatchesRole = exports.consumerRelations = exports.IMPORT_SITE_KINDS = exports.EXTENSION_RELATIONS = exports.IMPORTS = exports.TARGETS = void 0;
 /** Purpose: Traverse store relations and order entities for query step evaluation. */
 const source_globs_1 = require("../core/source-globs");
 exports.TARGETS = ["calls", "constructs", "references", "type-references"];
@@ -59,6 +59,10 @@ const importSources = (store, input, external) => [
     ...(external === true ? input.filter(({ kind, attrs }) => kind === "package" && attrs?.external === true) : []),
 ];
 exports.importSources = importSources;
+const siteMatches = (site, arg) => (arg.kind === undefined || site.subkind === arg.kind) &&
+    (arg.text === undefined || site.text === arg.text) &&
+    (arg.textIncludes === undefined || site.text?.includes(arg.textIncludes) === true);
+exports.siteMatches = siteMatches;
 const importRelationsForSites = (store, sites) => sites.flatMap((site) => store.bySite(site.id, exports.IMPORTS));
 exports.importRelationsForSites = importRelationsForSites;
 const targetsOf = (store, site, target) => [...store.outgoing(site.id, exports.TARGETS), ...(0, exports.importRelationsForSites)(store, [site])].filter(({ attrs, to }) => (target.name === undefined || attrs?.targetName === target.name) &&

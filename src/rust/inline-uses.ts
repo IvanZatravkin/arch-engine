@@ -123,7 +123,7 @@ export const collectInlineUses = (
   rootModules: readonly { readonly tree: RustSyntaxNode; readonly rootId: string; readonly filePath: string }[],
   sink: UseEmissionSink,
 ): void => {
-  const workspaceCrateIdents = new Set(ctx.crates.map(({ id }) => crateIdent(id)));
+  const workspaceCrateIdents = new Set(ctx.crates.map(({ id, name }) => crateIdent(name ?? id)));
 
   const visitModule = (mod: ModNode, tree: RustSyntaxNode): void => {
     const crate = mod.crateManifest ? ctx.crateByManifest.get(mod.crateManifest) : undefined;

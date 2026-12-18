@@ -19,7 +19,7 @@ const checksUseResolution = (steps) => steps.some(([name, arg]) => name === "imp
     (name === "sources" && (arg?.kind === undefined || !EXTENSION_RELATIONS.has(arg.kind))));
 const blockingLimits = (steps, limits) => {
     const resolution = checksUseResolution(steps);
-    return limits.filter(({ kind }) => kind === "not-collected" || kind === "uncaptured" || kind === "parse-error" ||
+    return limits.filter(({ kind }) => kind === "not-collected" || kind === "uncaptured" || kind === "parse-error" || kind === "unresolved-call" ||
         ((kind === "unresolved-use" || kind === "unresolved-import") && resolution));
 };
 exports.blockingLimits = blockingLimits;

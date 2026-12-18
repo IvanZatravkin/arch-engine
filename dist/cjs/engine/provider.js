@@ -7,16 +7,15 @@ exports.universeOf = exports.sourcesOf = exports.contextFor = exports.contextFla
 /** Purpose: Define provider contracts and shared snapshot scope for engine providers. */
 const node_path_1 = __importDefault(require("node:path"));
 const source_globs_1 = require("../core/source-globs");
+const languages_1 = require("../languages");
 const project_options_1 = require("../querying/project-options");
 Object.defineProperty(exports, "isExcludedPath", { enumerable: true, get: function () { return project_options_1.isExcludedPath; } });
 exports.excluded = ["dist", "target"];
-exports.providerGlobs = {
-    go: ["**/*.go"], python: ["**/*.py"], rust: ["**/*.rs"], typescript: [source_globs_1.SOURCE_GLOB],
-    wgsl: ["**/*.{wgsl,wesl}"], yaml: ["**/*.{yaml,yml}"],
-};
+exports.providerGlobs = Object.fromEntries(languages_1.LANGUAGE_REGISTRY.map((entry) => [entry.id, entry.sourceGlobs]));
 const isDeclarationFile = (filePath) => /\.d\.[cm]?ts$/u.test(filePath);
 exports.isDeclarationFile = isDeclarationFile;
-const isProviderInput = (name, filePath) => exports.providerGlobs[name].some((glob) => (0, source_globs_1.globRegex)(glob).test(filePath)) && !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(filePath), exports.excluded);
+const isProviderInput = (name, filePath) => (exports.providerGlobs[name] ?? (0, languages_1.getLanguage)(name)?.sourceGlobs ?? []).some((glob) => (0, source_globs_1.globRegex)(glob).test(filePath)) &&
+    !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(filePath), exports.excluded);
 exports.isProviderInput = isProviderInput;
 const isProviderSource = (name, filePath) => (0, exports.isProviderInput)(name, filePath) && (name !== "typescript" || !(0, exports.isDeclarationFile)(filePath));
 exports.isProviderSource = isProviderSource;

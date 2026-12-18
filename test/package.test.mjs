@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import zlib from "node:zlib";
 
 import ts from "typescript";
 import { Language, Parser } from "web-tree-sitter";
@@ -14,8 +15,6 @@ import { collectArchitectureFacts, isSourceFile } from "arch-engine/core";
 import * as engineEsm from "arch-engine/engine";
 import * as compatEsm from "arch-engine/compat";
 import * as gateEsm from "arch-engine/gate";
-import * as goEsm from "arch-engine/go";
-import * as pythonEsm from "arch-engine/python";
 import * as rulesEsm from "arch-engine/rules";
 import * as wgslEsm from "arch-engine/wgsl";
 import {
@@ -23,13 +22,12 @@ import {
   packageSurfaceFactsKey, requireQueryProject, styleProvenanceExtension, resolveConsumerTarget, sourceTreeFactsKey, sourceTreeQuery,
 } from "arch-engine/querying";
 import { createRustSourceTreeQuery, createRustSyntaxQuery, RUST_PARSER_ASSET, rustParserWasmPath, rustSyntaxFactsKey } from "arch-engine/rust";
-import { SnapshotFileSystem, captureDirectory } from "arch-engine/snapshot";
+import { SnapshotFileSystem, captureDirectory, snapshotFromFiles } from "arch-engine/snapshot";
 import { withArchitectureFixture } from "arch-engine/testing";
 
 const require = createRequire(import.meta.url);
 const engineCommon = require("arch-engine/engine");
 const compatCommon = require("arch-engine/compat");
-const goCommon = require("arch-engine/go");
 const common = require("arch-engine/querying");
 const coreCommon = require("arch-engine/core");
 
@@ -48,15 +46,14 @@ test("public core source predicate is shared across module formats", () => {
   for (const file of ["src/a.d.ts", "src/a.rs", "src/a.txt"]) assert.equal(isSourceFile(file), false);
 });
 
-test("engine and Go entrypoints share the provider and parser asset", () => {
-  assert.equal(engineEsm.go, goEsm.go);
-  assert.equal(engineEsm.GO_PARSER_ASSET, goEsm.GO_PARSER_ASSET);
-  assert.equal(engineCommon.go, goCommon.go);
-  assert.equal(engineCommon.goFactsKey, goCommon.goFactsKey);
-  assert.equal(engineCommon.GO_PARSER_ASSET, goCommon.GO_PARSER_ASSET);
-  assert.equal(engineEsm.go, engineCommon.go);
-  assert.equal(engineEsm.goFactsKey, goEsm.goFactsKey);
-  assert.equal(engineEsm.GO_PARSER_ASSET, engineCommon.GO_PARSER_ASSET);
+test("engine ESM and CJS entrypoints share language registry and tree-sitter exports", () => {
+  assert.equal(engineEsm.LANGUAGE_REGISTRY, engineCommon.LANGUAGE_REGISTRY);
+  assert.equal(engineEsm.TREE_SITTER_TABLES, engineCommon.TREE_SITTER_TABLES);
+  assert.equal(engineEsm.getTreeSitterTable, engineCommon.getTreeSitterTable);
+  assert.equal(engineEsm.loadTreeSitterLanguage, engineCommon.loadTreeSitterLanguage);
+  assert.equal(engineEsm.createTreeSitterProvider, engineCommon.createTreeSitterProvider);
+  assert.equal(engineEsm.grammarWasmPath, engineCommon.grammarWasmPath);
+  assert.deepEqual(Object.keys(engineEsm.TREE_SITTER_TABLES).sort(), ["go", "python", "ruby"]);
 });
 
 test("mixed module formats share query identity and collect real typed alias/CommonJS facts", () => {
@@ -622,7 +619,8 @@ test("JSX opening and self-closing component tags resolve at the tag names", () 
   }, ({ symbolRelations }) => {
     assert.deepEqual(symbolRelations.filter(({ target }) => target?.name === "Widget")
       .map(({ source, kind, evidence }) => [source.name, kind, evidence.line, evidence.column]), [
-      ["view", "reference", 3, 15], ["view", "reference", 3, 23], ["self", "reference", 4, 15],
+      ["view", "jsx", 3, 14], ["view", "reference", 3, 15],
+      ["view", "jsx", 3, 22], ["view", "reference", 3, 23], ["self", "jsx", 4, 14], ["self", "reference", 4, 15],
     ]);
   }, { sourceGlobs: ["src/fog/**/*.{ts,tsx}"] });
 });
@@ -676,16 +674,62 @@ test("value flow preserves tuple positions and binding scope through aliases and
   });
 });
 
+test("loadTreeSitterLanguage loads bundled Python, Go, and Ruby WASM grammars in real Node without injected loaders and fails closed on missing grammars", async () => {
+  const providers = [];
+  for (const id of ["python", "go", "ruby"]) {
+    const row = engineEsm.getTreeSitterTable(id);
+    assert.ok(row, `missing table for ${id}`);
+    const wasmPath = engineEsm.grammarWasmPath(id);
+    assert.equal(fs.existsSync(wasmPath), true, `missing shipped wasm ${wasmPath}`);
+    assert.match(wasmPath, new RegExp(`dist[/\\\\]cjs[/\\\\]tree-sitter[/\\\\]grammars[/\\\\]tree-sitter-${id}\\.wasm$`));
+    const runtime = await engineEsm.loadTreeSitterLanguage(row);
+    assert.equal(runtime.languageId, id);
+    providers.push(engineEsm.createTreeSitterProvider(row, { runtime }));
+  }
+
+  const missingPath = path.join(os.tmpdir(), "nonexistent-tree-sitter-grammar.wasm");
+  let missingError;
+  await assert.rejects(
+    () => engineEsm.loadTreeSitterLanguage(engineEsm.PYTHON_TREE_SITTER_TABLE, { wasmPath: missingPath }),
+    (error) => {
+      missingError = error;
+      return error instanceof engineEsm.ProviderUnavailable;
+    },
+  );
+
+  const snapshot = snapshotFromFiles({
+    "src/app.py": "def py_fn():\n    return 1\n",
+    "src/app.go": "package main\nfunc GoFn() {}\n",
+    "src/app.rb": "def rb_fn\n  1\nend\n",
+    "src/Main.java": "class Main {}\n",
+  });
+  const engine = engineEsm.openEngine(snapshot, {
+    cache: false,
+    providers: [...providers, engineEsm.unavailable("java", "Java files exist but no grammar is installed")],
+  });
+  assert.equal(engine.query().files("src/app.py").declarations({ name: "py_fn" }).expect(1).ok, true);
+  assert.equal(engine.query().files("src/app.go").declarations({ name: "GoFn" }).expect(1).ok, true);
+  assert.equal(engine.query().files("src/app.rb").declarations({ name: "rb_fn" }).expect(1).ok, true);
+  const javaResult = engine.query().files("**/*.java").declarations().expect(0);
+  assert.equal(javaResult.ok, false);
+  assert.equal(javaResult.limits.some(({ kind, provider }) => kind === "not-collected" && provider === "java"), true);
+
+  const unavailablePyEngine = engineEsm.openEngine(snapshot, {
+    cache: false,
+    providers: [engineEsm.unavailable("python", missingError.message)],
+  });
+  const pyMissingResult = unavailablePyEngine.query().files("**/*.py").declarations().expect(0);
+  assert.equal(pyMissingResult.ok, false);
+  assert.equal(pyMissingResult.limits.some(({ kind, provider }) => kind === "not-collected" && provider === "python"), true);
+});
+
 test("the engine shares one implementation across import and require, and arch-engine query exits by outcome", () => {
   assert.equal(engineEsm.openEngine, require("arch-engine/engine").openEngine);
   assert.equal(engineEsm.yaml, require("arch-engine/engine").yaml);
-  assert.equal(engineEsm.python, require("arch-engine/engine").python);
-  const goCommon = require("arch-engine/go");
-  assert.equal(goEsm.go, goCommon.go);
-  assert.equal(goEsm.createGoParser, goCommon.createGoParser);
-  const pythonCommon = require("arch-engine/python");
-  assert.equal(pythonEsm.python, pythonCommon.python);
-  assert.equal(pythonEsm.createPythonParser, pythonCommon.createPythonParser);
+  assert.equal(engineEsm.getTreeSitterTable, engineCommon.getTreeSitterTable);
+  assert.equal(engineEsm.loadTreeSitterLanguage, engineCommon.loadTreeSitterLanguage);
+  assert.equal(engineEsm.createTreeSitterProvider, engineCommon.createTreeSitterProvider);
+  assert.equal(engineEsm.grammarWasmPath, engineCommon.grammarWasmPath);
   const wgslCommon = require("arch-engine/wgsl");
   assert.equal(wgslEsm.wgsl, wgslCommon.wgsl);
   assert.equal(wgslEsm.createNagaOnlyWgslParser, wgslCommon.createNagaOnlyWgslParser);
@@ -718,6 +762,26 @@ test("the engine shares one implementation across import and require, and arch-e
     assert.equal(JSON.parse(pythonResult.stdout).items[0].provider, "python");
   } finally {
     fs.rmSync(pythonFixture, { force: true, recursive: true });
+  }
+  const rubyFixture = fs.mkdtempSync(path.join(os.tmpdir(), "ruby-query-"));
+  try {
+    fs.writeFileSync(path.join(rubyFixture, "main.rb"), "def main\n  1\nend\n");
+    const rubyResult = spawnSync(process.execPath, [path.resolve("dist/cjs/cli/main.js"), "query", "--dir", rubyFixture,
+      "--one", JSON.stringify([["files", "main.rb"], ["declarations", { name: "main" }]])], { encoding: "utf8" });
+    assert.equal(rubyResult.status, 0, rubyResult.stderr);
+    assert.equal(JSON.parse(rubyResult.stdout).items[0].provider, "ruby");
+  } finally {
+    fs.rmSync(rubyFixture, { force: true, recursive: true });
+  }
+  const javaFixture = fs.mkdtempSync(path.join(os.tmpdir(), "java-query-"));
+  try {
+    fs.writeFileSync(path.join(javaFixture, "Main.java"), "class Main {}\n");
+    const javaResult = spawnSync(process.execPath, [path.resolve("dist/cjs/cli/main.js"), "query", "--dir", javaFixture,
+      "--expect", "0", JSON.stringify([["files", "Main.java"], ["declarations"]])], { encoding: "utf8" });
+    assert.equal(javaResult.status, 1, javaResult.stderr);
+    assert.equal(JSON.parse(javaResult.stdout).limits.some(({ kind, provider }) => kind === "not-collected" && provider === "java"), true);
+  } finally {
+    fs.rmSync(javaFixture, { force: true, recursive: true });
   }
   const wgslFixture = fs.mkdtempSync(path.join(os.tmpdir(), "wgsl-query-"));
   try {
@@ -764,7 +828,7 @@ test("the engine shares one implementation across import and require, and arch-e
     assert.equal(cached1.status, 0, cached1.stderr);
     assert.equal(cached2.status, 0, cached2.stderr);
     assert.equal(cached1.stdout, cached2.stdout);
-    assert.ok(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json")));
+    assert.ok(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json.gz")));
     assert.equal(query("--cache-dir", path.join(fixture, ".cache"), "--one", JSON.stringify([["files", "src/audio/**"]])).status, 2);
   } finally {
     fs.rmSync(cacheDir, { force: true, recursive: true });
@@ -916,4 +980,93 @@ test("package manifest and shipped skills include skills/arch-engine-query/SKILL
   assert.match(skillText, /^name:\s*arch-engine-query$/m);
   assert.match(skillText, /"arch-engine\/engine"/);
   assert.match(skillText, /"arch-engine\/querying"/);
+});
+
+test("arch-engine query skips TypeScript initialization for Rust-only queries while keeping missing-TS fail-closed", () => {
+  const mixedDir = fs.mkdtempSync(path.join(os.tmpdir(), "mixed-cli-"));
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "mixed-cache-"));
+  try {
+    fs.mkdirSync(path.join(mixedDir, "src"));
+    fs.writeFileSync(path.join(mixedDir, "Cargo.toml"), "[package]\nname = \"crate_one\"\nversion = \"0.1.0\"\n");
+    fs.writeFileSync(path.join(mixedDir, "src/lib.rs"), "pub fn rust_fn() {}\n");
+    fs.writeFileSync(path.join(mixedDir, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022" }, include: ["src/**/*.ts"] }));
+    fs.writeFileSync(path.join(mixedDir, "src/app.ts"), "export const app = 1;\n");
+
+    const cli = path.resolve("dist/cjs/cli/main.js");
+    const run = (cacheSub, steps) => {
+      const subDir = path.join(cacheDir, cacheSub);
+      const res = spawnSync(process.execPath, [cli, "query", "--dir", mixedDir, "--cache-dir", subDir, JSON.stringify(steps)], { encoding: "utf8" });
+      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".json.gz"));
+      const payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))).toString("utf8"));
+      return { payload, res };
+    };
+
+    const cratesRun = run("crates", [["packages", { kind: "crate" }]]);
+    assert.equal(cratesRun.res.status, 0, cratesRun.res.stderr);
+    assert.equal(JSON.parse(cratesRun.res.stdout).items[0].name, "crate_one");
+    assert.deepEqual(cratesRun.payload.outputs.map(({ provider }) => provider), ["rust"]);
+
+    const rsFilesRun = run("rs-files", [["files", "**/*.rs"], ["declarations"]]);
+    assert.equal(rsFilesRun.res.status, 0, rsFilesRun.res.stderr);
+    assert.deepEqual(rsFilesRun.payload.outputs.map(({ provider }) => provider), ["rust"]);
+
+    fs.unlinkSync(path.join(mixedDir, "tsconfig.json"));
+    const missingTs = spawnSync(process.execPath, [cli, "query", "--dir", mixedDir, "--one", JSON.stringify([["files", "src/app.ts"], ["declarations"]])], { encoding: "utf8" });
+    assert.equal(missingTs.status, 1);
+    assert.equal(JSON.parse(missingTs.stdout).error.code, "not-collected");
+  } finally {
+    fs.rmSync(mixedDir, { force: true, recursive: true });
+    fs.rmSync(cacheDir, { force: true, recursive: true });
+  }
+});
+
+test("arch-engine query handles Cargo.toml without .rs files and mixed multi-globs into uncaptured directories", () => {
+  const cli = path.resolve("dist/cjs/cli/main.js");
+  const cargoTsOnly = fs.mkdtempSync(path.join(os.tmpdir(), "cargo-ts-only-"));
+  const uncapturedDirRepo = fs.mkdtempSync(path.join(os.tmpdir(), "mixed-uncaptured-"));
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "mixed-uncaptured-cache-"));
+  try {
+    fs.mkdirSync(path.join(cargoTsOnly, "src"));
+    fs.writeFileSync(path.join(cargoTsOnly, "Cargo.toml"), "[package]\nname = \"crate_one\"\nversion = \"0.1.0\"\n");
+    fs.writeFileSync(path.join(cargoTsOnly, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022" }, include: ["src/**/*.ts"] }));
+    fs.writeFileSync(path.join(cargoTsOnly, "src/app.ts"), "export const app = 1;\n");
+
+    const cratesWithoutRs = spawnSync(
+      process.execPath,
+      [cli, "query", "--dir", cargoTsOnly, JSON.stringify([["packages", { kind: "crate" }]])],
+      { encoding: "utf8" },
+    );
+    assert.equal(cratesWithoutRs.status, 0, cratesWithoutRs.stderr);
+    const parsedCrates = JSON.parse(cratesWithoutRs.stdout);
+    assert.deepEqual(parsedCrates.items, []);
+    assert.ok(parsedCrates.limits.some(({ kind, provider }) => kind === "not-collected" && provider === "typescript"));
+
+    fs.mkdirSync(path.join(uncapturedDirRepo, "src"));
+    fs.mkdirSync(path.join(uncapturedDirRepo, "web/.git"), { recursive: true });
+    fs.writeFileSync(path.join(uncapturedDirRepo, "Cargo.toml"), "[package]\nname = \"crate_one\"\nversion = \"0.1.0\"\n");
+    fs.writeFileSync(path.join(uncapturedDirRepo, "src/lib.rs"), "pub fn rust_fn() {}\n");
+    fs.writeFileSync(path.join(uncapturedDirRepo, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2022" }, include: ["src/**/*.ts"] }));
+    fs.writeFileSync(path.join(uncapturedDirRepo, "src/app.ts"), "export const app = 1;\n");
+
+    const runMulti = (cacheSub, globs) => {
+      const subDir = path.join(cacheDir, cacheSub);
+      const res = spawnSync(process.execPath, [cli, "query", "--dir", uncapturedDirRepo, "--cache-dir", subDir, JSON.stringify([["files", globs]])], { encoding: "utf8" });
+      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".json.gz"));
+      const payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))).toString("utf8"));
+      return { payload, res };
+    };
+
+    for (const [label, globs] of [
+      ["brace-sub", ["src/lib.rs", "web/sub/*.{tsx,jsx}"]],
+      ["deep-sub", ["src/lib.rs", "web/sub/**"]],
+    ]) {
+      const { payload, res } = runMulti(label, globs);
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(payload.outputs.map(({ provider }) => provider).sort(), ["rust", "typescript"]);
+    }
+  } finally {
+    fs.rmSync(cargoTsOnly, { force: true, recursive: true });
+    fs.rmSync(uncapturedDirRepo, { force: true, recursive: true });
+    fs.rmSync(cacheDir, { force: true, recursive: true });
+  }
 });

@@ -1,4 +1,5 @@
 import { loadTomlParser } from "../core/toml";
+import type { SnapshotFileSystem } from "../snapshot";
 import type { CargoLimitEntry, CargoManifestLike } from "./cargo-lints";
 export type DependencyKind = "normal" | "dev" | "build";
 export type RustCrateTargetKind = "lib" | "bin" | "test" | "example" | "bench";
@@ -19,3 +20,5 @@ export declare const crateTargets: (manifest: Manifest, dir: string, pkgName: st
 /** First declaration line for each dotted TOML key, including keys inside inline tables. */
 export declare const keyLines: (ast: import("toml-eslint-parser").AST.TOMLProgram) => Manifest["lineOf"];
 export declare const parseManifest: (parser: NonNullable<ReturnType<typeof loadTomlParser>>, file: string, text: string, limits: CargoLimitEntry[]) => Manifest | undefined;
+/** True when the manifest was captured and parses, whether or not it declares a package. */
+export declare const isReadableManifest: (files: SnapshotFileSystem, file: string) => boolean;

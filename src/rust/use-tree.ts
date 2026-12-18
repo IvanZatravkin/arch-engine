@@ -1,6 +1,7 @@
-/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for two-pass resolution. */
+/** Purpose: Collect per-module Rust declarations, inline `mod` trees, and expanded `use` leaves for fixpoint resolution. */
 import { attrPath, isPositiveCfgTest, itemsOf, positionOf, type RustSyntaxNode } from "./syntax";
 import type { RustModule } from "./modules";
+import { collectRawCallPaths, type RustRawCallPath } from "./call-paths";
 
 export interface RawUse {
   readonly segments: readonly string[];
@@ -39,10 +40,12 @@ export interface ModNode {
   readonly children: Map<string, ModNode>;
   readonly unmodelledChildren: Map<string, string>;
   readonly localDecls: Set<string>;
+  readonly localTypes: Set<string>;
   readonly enumVariants: Map<string, Set<string>>;
   hasGlobReexport: boolean;
   hasItemMacro: boolean;
   readonly rawUses: RawUse[];
+  readonly rawCalls: RustRawCallPath[];
   readonly importedSymbols: Map<string, ImportedSymbol>;
   readonly scopedImportedSymbols: Map<string, Map<string, ImportedSymbol>>;
   readonly reexportedModules: Map<string, ModNode>;
@@ -134,6 +137,7 @@ const collectDeclsAndUses = (
       const name = child.childForFieldName("name")?.text;
       if (name) {
         mod.localDecls.add(name);
+        if (["struct_item", "enum_item", "union_item", "type_item", "trait_item"].includes(child.type)) mod.localTypes.add(name);
         if (child.type === "enum_item") {
           const variants = new Set<string>();
           for (const variant of child.childForFieldName("body")?.namedChildren ?? []) {
@@ -185,6 +189,7 @@ const collectDeclsAndUses = (
 const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<string, ModNode>, inCfgTest = false): void => {
   const blockCfgTest = inCfgTest || hasInnerCfgTest(block);
   collectDeclsAndUses(block, cur, true, cur.id, blockCfgTest);
+  cur.rawCalls.push(...collectRawCallPaths(block, cur.filePath, cur.id));
   for (const { attributes, node: child } of itemsOf(block)) {
     const macroNode = child.type === "macro_invocation" ? child
       : child.type === "expression_statement" && child.namedChildren[0]?.type === "macro_invocation" ? child.namedChildren[0] : undefined;
@@ -209,7 +214,7 @@ const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<str
       children: new Map(), crateManifest: cur.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: cur.filePath,
       hasGlobReexport: false, hasItemMacro: false, id: `${cur.id}::${name}`, importedSymbols: new Map(),
       scopedImportedSymbols: new Map(),
-      localDecls: new Set(), parent: cur, rawUses: [], reexportedExternalItems: new Set(),
+      localDecls: new Set(), localTypes: new Set(), parent: cur, rawCalls: [], rawUses: [], reexportedExternalItems: new Set(),
       reexportedModules: new Map(), rootId: cur.rootId, unmodelledChildren: new Map(),
     };
     cur.children.set(name, inlineNode);
@@ -227,7 +232,7 @@ export const buildModNodes = (modules: readonly RustModule[]): Map<string, ModNo
       children: new Map(), crateManifest: module.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: module.filePath,
       hasGlobReexport: false, hasItemMacro: false, id: keyOf(module), importedSymbols: new Map(),
       scopedImportedSymbols: new Map(),
-      localDecls: new Set(), parent: undefined, rawUses: [], reexportedExternalItems: new Set(),
+      localDecls: new Set(), localTypes: new Set(), parent: undefined, rawCalls: [], rawUses: [], reexportedExternalItems: new Set(),
       reexportedModules: new Map(), rootId: `${module.rootId}\0${module.rootId}`, unmodelledChildren: new Map(module.unmodelledChildren),
     });
   }

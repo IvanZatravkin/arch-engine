@@ -1,6 +1,6 @@
 ---
 name: arch-engine-query
-description: Navigate TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, and YAML codebases with compiler- and parser-backed `arch-engine query` step chains instead of grep or reading files as text.
+description: Navigate TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, Ruby, and YAML codebases with compiler- and parser-backed `arch-engine query` step chains instead of grep or reading files as text.
 ---
 
 # Querying code with `arch-engine`
@@ -13,7 +13,7 @@ arch-engine query [--rev REV [--repo DIR] [--history-base BASE] [--profile FILE 
 
 - `--one`: expect exactly one match (`0` exit with the entity, `1` exit on `none`, `several`, or `not-collected`).
 - `--explain`: print per-step counts, relaxed counts, and limits without failing on zero or multiple matches.
-- `--expect N`: check that the count equals `N` with no `not-collected` / `uncaptured` limits.
+- `--expect N`: check that the count equals `N` with no `not-collected`, `uncaptured`, or `unresolved-call` limits.
 - `--cache-dir DIR`: reuse a disk store cache outside the repository so repeated queries run in milliseconds.
 - Exit codes: `0` answer found, `1` query ran and returned `none` / `several` / `not-collected` / failed `--expect`, `2` invalid steps or bad input.
 
@@ -51,11 +51,15 @@ The package also exports `captureGitHistory`, `captureCpuProfile` and `withCaptu
 
 Open the query with the most specific scope you already hold, then narrow inside it:
 
-- `["files", "src/audio/**"]` or `["files", { "glob": "crates/render/src/**", "kind": "production", "crate": "render" }]`
+- `["files", "src/audio/**"]`, `["files", ["src/a.ts", "src/b.ts"]]`, or `["files", { "glob": "crates/render/src/**", "kind": "production", "crate": "render" }]`
 - `["declarations", { "kind": "function", "name": "encodeSpectrum", "exported": true }]`
 - `["repositoryFiles", "**/*.toml"]` for non-code files (must be step 1)
 
-`files(...)` filters the collected universe without shrinking collection, so reverse steps (`importedBy`, `sources`) still see callers outside that filter. Keep in mind that `export const f = () => ...` is collected with `kind: "variable"`, not `"function"`, and nested arrow functions are queried through their enclosing declaration or `sites(...)`.
+`files(...)` filters the collected universe without shrinking collection, so reverse steps (`importedBy`, `sources`) still see callers outside that filter. Keep in mind:
+- `export const f = () => ...` is collected with `kind: "variable"`, not `"function"`, and nested arrow functions are queried through their enclosing declaration or `sites(...)`.
+- Higher-order components written as `export const Comp = wrap(function Comp() {})` emit both an outer `kind: "variable", exported: true` and an inner `kind: "function", exported: false`; pass `exported: true` or `kind: "variable"` to disambiguate `--one`.
+- Class, interface, and enum members live under `members(...)`, not `declarations(...)` (e.g. `[["files", "src/a.ts"], ["declarations", { "name": "Registry" }], ["members", { "name": "create" }]]`).
+- JSX component renders are emitted as `site:jsx` (`sites({ "kind": "jsx", "target": { "name": "Dialog" } })`), not `sources({ "kind": "calls" })`. Follow `sites(...)` with `targets(...)` when you want target declarations.
 
 ### 2. Chain steps
 
@@ -63,7 +67,7 @@ Pass a single JSON step list (`{"v":1,"steps":[...]}` or `[[...], ...]`) combini
 
 - **Narrowing:** `files`, `declarations` (`kind`, `name`, `qualifiedName`, `exported`), `members` (`name`), `sites` (`kind`: `call` | `construct` | `reference` | `type-reference` | `import` | `use` | `literal` | `jsx` | `test-module` | `unsafe` | `lint-attribute` | `ignored-test` | `initializer`, `target: { name, file }`, `text`, `textIncludes`), `packages` (`kind`, `name`, `glob`), `extensions` (`kind`, `name`).
 - **Following:** `targets`, `sources`, `imports` (`{ typeOnly }`), `importedBy` (`{ typeOnly }`), `reachable` (`{ typeOnly }`), `heritage` (`"extends"` | `"implements"`), `container`, `dependencies` (Rust crates).
-- **Filtering:** `where` (`{ attrs }` or `{ modulePathPrefix }`), `provider` (`"typescript"` | `"rust"` | `"wgsl"` | `"python"` | `"go"` | `"yaml"` — covering TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, and YAML).
+- **Filtering:** `where` (`{ attrs }` or `{ modulePathPrefix }`), `provider` (`"typescript"` | `"rust"` | `"wgsl"` | `"python"` | `"go"` | `"ruby"` | `"yaml"` — covering TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, Ruby, and YAML).
 
 TypeScript aliased call inside a multi-line function (skips comments and string literals):
 
@@ -158,7 +162,7 @@ const hotCalls = view.query().files("src/**").sites({ kind: "call" }).where({ at
   .filter((site) => /(?:^|[.:])create_pipeline$/u.test(site.text ?? "") && String(site.attrs?.enclosingFunction ?? "").startsWith("draw"));
 ```
 
-Syntactic Rust call sites expose `text`, `attrs.enclosingFunction`, and `attrs.inLoop` so calls in `init_scene` or outside loops pass while `draw_frame` loops fail. Because Rust calls are syntactic only (`aliases` like `let build = Device::create_pipeline; build(device)` keep the spelling `build`), querying resolved targets (`sites({ kind: "call", target: { name: "create_pipeline" } }).expect(0)` or `runGate` with `failOn: { incomplete: true }`) reports `not-collected` (`rust collects no relation:calls facts`) instead of a false pass.
+Rust resolves bare and qualified function and macro calls through the captured crate, module, and `use` graph. Method calls and calls through expressions or local function-pointer aliases can remain unresolved; an alias such as `let build = Device::create_pipeline; build(device)` keeps the call spelling `build`. Target filters match resolved relations only, so inspect unresolved call relations before treating a zero target result as proof that no call exists.
 
 **3. WGSL duplicate and trivial helpers from Naga IR, failing closed on missing IR** ([`examples/03-wgsl-naga-helpers/`](../../examples/03-wgsl-naga-helpers/run.mjs)):
 
@@ -193,7 +197,7 @@ When `--one` exits `1` (or `.one()` throws `QueryError`), do **not** drop to `gr
 
 - **On zero (`none`)**: the first step whose `count` dropped to `0` carries `relaxed` (`count`, `places`, `selected`), showing what that step matches across the rest of the snapshot without the narrowing before it. Widen or correct that step.
 - **On several (`several`)**: `places` lists up to 10 colliding locations (`file:line`). Add `files(...)`, `qualifiedName`, or an enclosing `declarations(...)` step and re-run.
-- **On `limits`**: a missing fact family or unavailable parser across the six providers (TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, and YAML) is reported as `not-collected`, never as an empty zero — for example, Rust call sites are **syntax-only** (queryable by `text` / `textIncludes`) with resolved calls (`calls` relations, `target` filters, `sources()` / `targets()`) not collected (`not-collected`); WGSL (as Naga IR) omits authored call sites (`not-collected`); and missing optional Rust parser runtime/Cargo TOML, Python, or Go dependencies report `not-collected`. Check `unresolved-import`, `unresolved-use`, `uncaptured`, `dependency-types-off`, and `parse-error` limits before trusting an empty set.
+- **On `limits`**: a missing fact family or unavailable parser across the seven providers (TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, Ruby, and YAML) and listed text-only languages is reported as `not-collected`, never as an empty zero. Rust resolves bare and qualified function and macro calls when the captured crate/module/`use` graph identifies one target; refused calls remain call relations and can add `unresolved-call` limits to target and traversal queries. A recorded Rust method name rules out differently named dispatch, while expression calls remain unknown. Python resolves scope-aware imports and calls; refused aliases can add `unresolved-call` limits. Go and Ruby keep import and call targets `not-collected`. WGSL (as Naga IR) omits authored call sites, and missing optional Cargo TOML parser or listed languages without grammars report `not-collected`. Check `unresolved-call`, `unresolved-import`, `unresolved-use`, `uncaptured`, `dependency-types-off`, and `parse-error` limits before trusting an empty set.
 
 ### 4. Write a provider extension instead of `readFile` + string search
 

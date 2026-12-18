@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import zlib from "node:zlib";
 
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
@@ -71,7 +72,7 @@ describe("store cache", () => {
       outputs: [{
         collected: ["declaration", "imports", "module"], entities: [], limits: [], provider: "typescript", relations: [], universe: ["src/a.ts"],
       }],
-      v: 5,
+      v: 6,
     };
     const entries = new Map([[legacyKey, stale]]);
     const cache: StoreCache = {
@@ -206,7 +207,7 @@ describe("store cache", () => {
       expect(collections).toBe(1);
       const warmed = openEngine(snapshot, { cacheDirectory: cacheDir, cacheRepositoryRoot: repoRoot, providers: [counted, unavailable("rust", "no parser")] });
       expect(warmed.query().files("src/**").declarations({ name: "alpha" }).one().name).toBe("alpha");
-      expect(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json"))).toBe(true);
+      expect(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json.gz"))).toBe(true);
 
       // Simulate a fresh process by clearing the in-memory store cache.
       clearStoreCache();
@@ -227,7 +228,7 @@ describe("store cache", () => {
         cache: customCache, cacheDirectory: customCacheDir, cacheRepositoryRoot: repoRoot,
         providers: [counted, unavailable("rust", "no parser")],
       });
-      expect(fs.readdirSync(customCacheDir).some((name) => name.endsWith(".json"))).toBe(true);
+      expect(fs.readdirSync(customCacheDir).some((name) => name.endsWith(".json.gz"))).toBe(true);
       clearStoreCache();
       const customDiskHit = openEngine(snapshot, {
         cacheDirectory: customCacheDir, cacheRepositoryRoot: repoRoot,
@@ -252,9 +253,9 @@ describe("store cache", () => {
       const counted: EngineProvider = { ...provider, collect: (files) => { collections += 1; return provider.collect(files); } };
       openEngine(snapshot, { cacheDirectory: cacheDir, cacheRepositoryRoot: repoRoot, providers: [counted] });
       const [file] = fs.readdirSync(cacheDir);
-      const payload = JSON.parse(fs.readFileSync(path.join(cacheDir, file), "utf8"));
+      const payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(cacheDir, file))).toString("utf8"));
       payload.outputs = [null];
-      fs.writeFileSync(path.join(cacheDir, file), JSON.stringify(payload));
+      fs.writeFileSync(path.join(cacheDir, file), zlib.gzipSync(JSON.stringify(payload)));
       clearStoreCache();
 
       const recovered = openEngine(snapshot, { cacheDirectory: cacheDir, cacheRepositoryRoot: repoRoot, providers: [counted] });

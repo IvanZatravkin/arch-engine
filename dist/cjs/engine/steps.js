@@ -4,6 +4,7 @@ exports.labelOf = exports.serialiseQuery = exports.queryJson = exports.parseQuer
 /** Purpose: Own the step list: its types, validation and canonical JSON. Builder, command and stored anchors all go through here. */
 const errors_1 = require("./errors");
 const text = (value) => typeof value === "string";
+const nonEmptyStrings = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 const flag = (value) => typeof value === "boolean";
 const record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const shape = (fields) => (value) => record(value) && Object.entries(value).every(([key, field]) => field === undefined || (key in fields && fields[key](field)));
@@ -11,7 +12,7 @@ const oneOf = (...options) => (value) => typeof value === "string" && options.in
 const scalars = (value) => record(value) && Object.values(value).every((item) => ["string", "number", "boolean"].includes(typeof item));
 /** `first`: "only" must open the query, "never" needs a set to work on, "any" works either way. */
 const specs = {
-    files: { arg: (value) => text(value) || shape({ crate: text, glob: text, kind: text })(value), first: "any" },
+    files: { arg: (value) => text(value) || nonEmptyStrings(value) || shape({ crate: text, glob: text, kind: text })(value), first: "any" },
     repositoryFiles: { arg: text, first: "only" },
     packages: { arg: shape({ glob: text, kind: text, name: text }), first: "any" },
     declarations: { arg: shape({ exported: flag, kind: text, name: text, qualifiedName: text }), first: "any" },

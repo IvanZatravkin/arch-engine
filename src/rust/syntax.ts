@@ -14,12 +14,17 @@ export interface RustSyntaxNode {
   childForFieldName(name: string): RustSyntaxNode | null;
 }
 
+export interface RustSyntaxTree {
+  readonly rootNode: RustSyntaxNode;
+  delete?(): void;
+}
+
 /**
  * A synchronous parser with the Rust grammar already loaded. A web-tree-sitter `Parser` satisfies it after the
  * caller awaits `Parser.init()` and `Language.load(...)`; the engine runs synchronously, so loading stays with the caller.
  */
 export interface RustParser {
-  parse(source: string): { readonly rootNode: RustSyntaxNode } | null;
+  parse(source: string): RustSyntaxTree | null;
 }
 
 const emptyTree: RustSyntaxNode = {
@@ -32,17 +37,24 @@ const emptyTree: RustSyntaxNode = {
   type: "source_file",
 };
 
-/** One parse result per distinct captured source text across the provider's fact queries. */
-export const cachedRustParser = (parser: RustParser): RustParser => {
-  const trees = new Map<string, RustSyntaxNode>();
-  return { parse(source) {
-    let tree = trees.get(source);
-    if (tree === undefined) {
-      tree = parser.parse(source)?.rootNode ?? emptyTree;
-      trees.set(source, tree);
-    }
-    return { rootNode: tree };
-  } };
+/** One parse result per distinct captured source text across the provider's fact queries; call `dispose()` to free WASM trees. */
+export const cachedRustParser = (parser: RustParser, fallbackToEmptyTree = true): RustParser & { dispose(): void } => {
+  const trees = new Map<string, RustSyntaxTree | null>();
+  return {
+    dispose() {
+      for (const tree of trees.values()) tree?.delete?.();
+      trees.clear();
+    },
+    parse(source) {
+      let tree = trees.get(source);
+      if (tree === undefined && !trees.has(source)) {
+        tree = parser.parse(source);
+        trees.set(source, tree);
+      }
+      if (tree === null || tree === undefined) return fallbackToEmptyTree ? { rootNode: emptyTree } : null;
+      return { rootNode: tree.rootNode };
+    },
+  };
 };
 
 /** Strips line and nested block comments outside string and char literals, preserving lifetimes. */
@@ -184,6 +196,27 @@ export const parseRust = (parser: RustParser, context: QueryContext, filePath: s
     "Fix the syntax error rustc reports, or check that the injected parser has the Rust grammar loaded.",
   );
   return root;
+};
+
+/** Parses one file and releases the underlying WASM syntax tree once `read` finishes. */
+export const withParsedRust = <T>(parser: RustParser, context: QueryContext, filePath: string, read: (root: RustSyntaxNode) => T): T => {
+  const text = context.files.text(filePath);
+  if (text === undefined) throw diagnosticError(
+    `Rust source ${filePath} was not captured in the snapshot.`,
+    "Facts come only from the snapshot, so an uncaptured file would silently drop its modules and uses.",
+    "Capture the file: select it in the capture predicate and keep it under the size limits.",
+  );
+  const parsed = parser.parse(text);
+  try {
+    if (parsed === null || parsed === undefined) throw diagnosticError(
+      `Rust source ${filePath} did not parse cleanly.`,
+      "The parser did not return a syntax tree, so facts for this file are unavailable.",
+      "Fix the syntax error rustc reports, or check that the injected parser has the Rust grammar loaded.",
+    );
+    return read(parsed.rootNode);
+  } finally {
+    parsed?.delete?.();
+  }
 };
 
 /** Returns the 1-based line and column of a node, as TypeScript facts do. */

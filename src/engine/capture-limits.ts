@@ -2,12 +2,13 @@
 import path from "node:path";
 
 import { globRegex, isExcludedDirectory } from "../core/source-globs";
+import { allSourceExtensions } from "../languages";
 
 import type { Limit } from "./schema";
-import type { Step } from "./steps";
+import type { FilesArg, Step } from "./steps";
 import type { Store } from "./store";
 
-const GENERIC_SOURCE_EXTENSIONS = ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "rs", "py", "go", "wgsl", "wesl", "yaml", "yml"];
+const GENERIC_SOURCE_EXTENSIONS = allSourceExtensions();
 const extensionsFor = (store: Store, provider: string): readonly string[] => {
   const configured = [...new Set((store.sourceGlobs.get(provider) ?? []).flatMap((glob) =>
     [...glob.matchAll(/\.([a-z\d]+)/giu)].flatMap((match) => match[1] === undefined ? [] : [match[1]])))];
@@ -24,15 +25,16 @@ export const couldContainMatchingSource = (
   directory: string,
   provider: string,
   matches: (file: string) => boolean,
-  queryGlob?: string,
+  queryGlob?: string | readonly string[],
 ): boolean => {
   const globs = globsFor(store, provider);
   const exclusions = store.excludedDirectories.get(provider) ?? [];
+  const queryGlobs = queryGlob === undefined ? [] : Array.isArray(queryGlob) ? queryGlob : [queryGlob];
   return extensionsFor(store, provider).some((extension) => {
     const candidates = [probePath(directory, extension), probePath(path.posix.join(directory, "__uncaptured__"), extension)];
-    if (queryGlob !== undefined) {
-      const exact = !/[?*{]/u.test(queryGlob);
-      const queryCandidate = exact ? queryGlob : queryGlob.replace(/[?*]/gu, "x").replace(/\{([^,}]+)(?:,[^}]+)*\}/gu, "$1");
+    for (const entry of queryGlobs) {
+      const exact = !/[?*{]/u.test(entry);
+      const queryCandidate = exact ? entry : entry.replace(/[?*]/gu, "x").replace(/\{([^,}]+)(?:,[^}]+)*\}/gu, "$1");
       if (queryCandidate === directory || queryCandidate.startsWith(`${directory}/`)) candidates.push(queryCandidate);
     }
     return candidates.some((file) => globs.some((glob) => globRegex(glob).test(file)) &&
@@ -65,7 +67,7 @@ const captureLimits = (
   store: Store,
   providers: readonly string[],
   matches: (file: string) => boolean,
-  queryGlob?: string,
+  queryGlob?: string | readonly string[],
 ): Limit[] => store.limits.flatMap((limit) => {
   const file = limit.location?.file;
   if (limit.kind !== "uncaptured" || limit.provider !== undefined || limit.targetFile !== undefined ||
@@ -78,19 +80,37 @@ const captureLimits = (
   return affected.map((provider) => ({ ...limit, provider }));
 });
 
+export interface FilesStepFilter {
+  readonly globs?: readonly string[];
+  readonly kind?: string;
+  readonly crate?: string;
+}
+
+export const filesStepFilter = (step: Extract<Step, readonly ["files", ...unknown[]]>): FilesStepFilter => {
+  const raw = step[1];
+  if (typeof raw === "string") return { globs: [raw] };
+  if (Array.isArray(raw)) return { globs: raw };
+  const arg = (raw ?? {}) as FilesArg;
+  return {
+    ...(arg.crate === undefined ? {} : { crate: arg.crate }),
+    ...(arg.glob === undefined ? {} : { globs: [arg.glob] }),
+    ...(arg.kind === undefined ? {} : { kind: arg.kind }),
+  };
+};
+
 /** Matches snapshot paths belonging to a `files(...)` step's glob and crate filters (ignoring `kind`). */
 export const filesStepMatcher = (store: Store, step: Extract<Step, readonly ["files", ...unknown[]]>): ((file: string) => boolean) => {
-  const arg = typeof step[1] === "string" ? { glob: step[1] } : step[1] ?? {};
-  const pattern = arg.glob === undefined ? undefined : globRegex(arg.glob);
-  const packages = arg.crate === undefined ? undefined : store.ofKind("package").filter(({ subkind }) => subkind === "crate");
+  const filter = filesStepFilter(step);
+  const patterns = filter.globs?.map(globRegex);
+  const packages = filter.crate === undefined ? undefined : store.ofKind("package").filter(({ subkind }) => subkind === "crate");
   const crateOf = (file: string): string | undefined => packages?.filter(({ attrs }) => {
     const dir = typeof attrs?.directory === "string" ? attrs.directory : "";
     return dir === "" || file.startsWith(`${dir}/`);
   }).sort((left, right) => String(right.attrs?.directory ?? "").length - String(left.attrs?.directory ?? "").length)[0]?.name;
-  return (file: string) => (pattern === undefined || pattern.test(file)) &&
-    (arg.crate === undefined || crateOf(file) === arg.crate ||
+  return (file: string) => (patterns === undefined || patterns.some((pattern) => pattern.test(file))) &&
+    (filter.crate === undefined || crateOf(file) === filter.crate ||
       ((file === "Cargo.toml" || file.endsWith("/Cargo.toml")) &&
-        (file === "Cargo.toml" || file.split("/").at(-2) === arg.crate || file.split("/").at(-2) === arg.crate.replace(/_/gu, "-"))));
+        (file === "Cargo.toml" || file.split("/").at(-2) === filter.crate || file.split("/").at(-2) === filter.crate.replace(/_/gu, "-"))));
 };
 
 /** Capture gaps that could change the answer to this step. */
@@ -102,8 +122,7 @@ export const captureLimitsForStep = (
   families: readonly string[],
 ): Limit[] => {
   if (index === 0 && step[0] === "files") {
-    const arg = typeof step[1] === "string" ? step[1] : step[1]?.glob;
-    return captureLimits(store, providers, filesStepMatcher(store, step), arg);
+    return captureLimits(store, providers, filesStepMatcher(store, step), filesStepFilter(step).globs);
   }
   if ((index === 0 && families.length > 0 && step[0] !== "extensions") || step[0] === "importedBy" || step[0] === "sources") {
     return captureLimits(store, providers, () => true);
