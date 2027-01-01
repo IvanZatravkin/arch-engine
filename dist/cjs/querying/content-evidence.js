@@ -1,155 +1,60 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.semanticFingerprint = exports.semanticSyntax = exports.printNode = void 0;
 /** Purpose: Provide AST-backed semantic syntax scanning and printer helpers. */
-const node_crypto_1 = require("node:crypto");
-const ts_morph_1 = require("ts-morph");
-const regexPreceders = new Set([
-    ts_morph_1.ts.SyntaxKind.SemicolonToken,
-    ts_morph_1.ts.SyntaxKind.OpenBraceToken,
-    ts_morph_1.ts.SyntaxKind.OpenParenToken,
-    ts_morph_1.ts.SyntaxKind.OpenBracketToken,
-    ts_morph_1.ts.SyntaxKind.CommaToken,
-    ts_morph_1.ts.SyntaxKind.ColonToken,
-    ts_morph_1.ts.SyntaxKind.FirstAssignment,
-    ts_morph_1.ts.SyntaxKind.PlusToken,
-    ts_morph_1.ts.SyntaxKind.MinusToken,
-    ts_morph_1.ts.SyntaxKind.AsteriskToken,
-    ts_morph_1.ts.SyntaxKind.AsteriskAsteriskToken,
-    ts_morph_1.ts.SyntaxKind.PercentToken,
-    ts_morph_1.ts.SyntaxKind.LessThanToken,
-    ts_morph_1.ts.SyntaxKind.GreaterThanToken,
-    ts_morph_1.ts.SyntaxKind.LessThanEqualsToken,
-    ts_morph_1.ts.SyntaxKind.GreaterThanEqualsToken,
-    ts_morph_1.ts.SyntaxKind.EqualsEqualsToken,
-    ts_morph_1.ts.SyntaxKind.ExclamationEqualsToken,
-    ts_morph_1.ts.SyntaxKind.EqualsEqualsEqualsToken,
-    ts_morph_1.ts.SyntaxKind.ExclamationEqualsEqualsToken,
-    ts_morph_1.ts.SyntaxKind.LessThanLessThanToken,
-    ts_morph_1.ts.SyntaxKind.GreaterThanGreaterThanToken,
-    ts_morph_1.ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-    ts_morph_1.ts.SyntaxKind.AmpersandToken,
-    ts_morph_1.ts.SyntaxKind.BarToken,
-    ts_morph_1.ts.SyntaxKind.CaretToken,
-    ts_morph_1.ts.SyntaxKind.AmpersandAmpersandToken,
-    ts_morph_1.ts.SyntaxKind.BarBarToken,
-    ts_morph_1.ts.SyntaxKind.QuestionQuestionToken,
-    ts_morph_1.ts.SyntaxKind.EqualsGreaterThanToken,
-    ts_morph_1.ts.SyntaxKind.ReturnKeyword,
-    ts_morph_1.ts.SyntaxKind.ThrowKeyword,
-    ts_morph_1.ts.SyntaxKind.CaseKeyword,
-    ts_morph_1.ts.SyntaxKind.ElseKeyword,
-    ts_morph_1.ts.SyntaxKind.DoKeyword,
-    ts_morph_1.ts.SyntaxKind.InKeyword,
-    ts_morph_1.ts.SyntaxKind.InstanceOfKeyword,
-    ts_morph_1.ts.SyntaxKind.OfKeyword,
-    ts_morph_1.ts.SyntaxKind.DeleteKeyword,
-    ts_morph_1.ts.SyntaxKind.TypeOfKeyword,
-    ts_morph_1.ts.SyntaxKind.VoidKeyword,
-    ts_morph_1.ts.SyntaxKind.AwaitKeyword,
-    ts_morph_1.ts.SyntaxKind.YieldKeyword,
-    ts_morph_1.ts.SyntaxKind.ExclamationToken,
-    ts_morph_1.ts.SyntaxKind.QuestionToken,
-]);
-const isJsxVariant = (variant) => variant === true || variant === ts_morph_1.ts.LanguageVariant.JSX;
-const toLanguageVariant = (variant) => isJsxVariant(variant) ? ts_morph_1.ts.LanguageVariant.JSX : ts_morph_1.ts.LanguageVariant.Standard;
-const semanticSyntaxBySource = new WeakMap();
-const collectSemanticSyntax = (source) => {
-    const regexSpans = [];
-    const statementEnds = new Set();
-    const visit = (node) => {
-        if (ts_morph_1.ts.isRegularExpressionLiteral(node)) {
-            regexSpans.push([node.getStart(source), node.end]);
-        }
-        if (ts_morph_1.ts.isStatement(node)) {
-            statementEnds.add(node.end);
-        }
-        node.forEachChild(visit);
-    };
-    visit(source);
-    return {
-        regexSpans: regexSpans.sort((left, right) => left[0] - right[0]),
-        statementEnds: [...statementEnds].sort((left, right) => left - right),
-    };
-};
-/** Print an AST node deterministically using the TypeScript printer. */
-const printNode = (node, sourceFile) => {
-    const printed = ts_morph_1.ts.createPrinter().printNode(ts_morph_1.ts.EmitHint.Unspecified, node, sourceFile ?? node.getSourceFile());
-    return typeof printed === "string" ? printed : "";
+const ast = __importStar(require("typescript7/ast"));
+const content_1 = require("./ts7-evidence/content");
+const ts7_session_1 = require("./ts7-session");
+const ts7_session_syntax_1 = require("./ts7-session-syntax");
+const languageVariant = (variant) => variant === true || variant === ast.LanguageVariant.JSX ? ast.LanguageVariant.JSX : ast.LanguageVariant.Standard;
+/** Only the session that owns a node can submit it to its native printer. */
+const printNode = (session, node) => {
+    session.positionOf(node);
+    const { printer } = (0, ts7_session_1.hostForSession)(session).api;
+    return ast.isSourceFile(node) ? printer.printFile(node) : printer.printNode(node);
 };
 exports.printNode = printNode;
-/** Collect AST-classified regex spans and ASI statement boundaries for a source string or file. */
-const semanticSyntax = (input, variant = ts_morph_1.ts.LanguageVariant.Standard) => {
-    if (typeof input !== "string") {
-        const cached = semanticSyntaxBySource.get(input);
-        if (cached !== undefined)
-            return cached;
-        const computed = collectSemanticSyntax(input);
-        semanticSyntaxBySource.set(input, computed);
-        return computed;
-    }
-    const jsx = isJsxVariant(variant);
-    const source = ts_morph_1.ts.createSourceFile(jsx ? "input.tsx" : "input.ts", input, ts_morph_1.ts.ScriptTarget.Latest, false, jsx ? ts_morph_1.ts.ScriptKind.TSX : ts_morph_1.ts.ScriptKind.TS);
-    return collectSemanticSyntax(source);
+/** Collect AST-classified literal spans and ASI boundaries for a source string or file. */
+const semanticSyntax = (input, variant = ast.LanguageVariant.Standard) => {
+    if (typeof input !== "string")
+        return (0, content_1.sourceSyntax)(input);
+    const jsx = languageVariant(variant) === ast.LanguageVariant.JSX;
+    return (0, ts7_session_syntax_1.withSyntaxSource)(input, jsx ? ast.ScriptKind.TSX : ast.ScriptKind.TS, content_1.sourceSyntax);
 };
 exports.semanticSyntax = semanticSyntax;
-/** Compute a trivia-insensitive token fingerprint preserving regexes, templates, JSX, and ASI boundaries. */
-const semanticFingerprint = (text, variant = ts_morph_1.ts.LanguageVariant.Standard, syntax = (0, exports.semanticSyntax)(text, variant)) => {
-    const scan = ts_morph_1.ts.createScanner(ts_morph_1.ts.ScriptTarget.Latest, true, toLanguageVariant(variant), text);
-    const tokens = [];
-    const boundaries = new Set(syntax?.statementEnds ?? []);
-    const templateBraceDepths = [];
-    let previous = ts_morph_1.ts.SyntaxKind.SemicolonToken;
-    let regexIndex = 0;
-    for (let kind = scan.scan(); kind !== ts_morph_1.ts.SyntaxKind.EndOfFileToken; kind = scan.scan()) {
-        const tokenStart = scan.getTokenStart();
-        if (syntax !== null) {
-            while (regexIndex < syntax.regexSpans.length && syntax.regexSpans[regexIndex][0] < tokenStart) {
-                regexIndex++;
-            }
-            if (syntax.regexSpans[regexIndex]?.[0] === tokenStart) {
-                kind = scan.reScanSlashToken();
-                regexIndex++;
-            }
-        }
-        else if ((kind === ts_morph_1.ts.SyntaxKind.SlashToken || kind === ts_morph_1.ts.SyntaxKind.SlashEqualsToken) &&
-            regexPreceders.has(previous)) {
-            kind = scan.reScanSlashToken();
-        }
-        if (kind === ts_morph_1.ts.SyntaxKind.CloseBraceToken && templateBraceDepths.length > 0) {
-            const depth = templateBraceDepths.length - 1;
-            if (templateBraceDepths[depth] === 0) {
-                kind = scan.reScanTemplateToken(false);
-                if (kind === ts_morph_1.ts.SyntaxKind.LastTemplateToken) {
-                    templateBraceDepths.pop();
-                }
-                else {
-                    templateBraceDepths[depth] = 0;
-                }
-            }
-            else {
-                templateBraceDepths[depth] = templateBraceDepths[depth] - 1;
-            }
-        }
-        else if (kind === ts_morph_1.ts.SyntaxKind.OpenBraceToken && templateBraceDepths.length > 0) {
-            templateBraceDepths[templateBraceDepths.length - 1]++;
-        }
-        else if (kind === ts_morph_1.ts.SyntaxKind.TemplateHead) {
-            templateBraceDepths.push(0);
-        }
-        if (kind === ts_morph_1.ts.SyntaxKind.TemplateMiddle && templateBraceDepths.length > 0) {
-            templateBraceDepths[templateBraceDepths.length - 1] = 0;
-        }
-        // Rescan zero-width PrivateIdentifier tokens emitted for bare # characters.
-        if (kind === ts_morph_1.ts.SyntaxKind.PrivateIdentifier && scan.getTokenStart() === scan.getTokenEnd()) {
-            kind = scan.reScanHashToken();
-        }
-        tokens.push(`${kind}:${scan.getTokenText()}`);
-        if (boundaries.has(scan.getTokenEnd())) {
-            tokens.push("statement-boundary");
-        }
-        previous = kind;
-    }
-    return (0, node_crypto_1.createHash)("sha256").update(tokens.join("\0")).digest("hex");
-};
+/** A null syntax argument requests the lexical fallback without starting a parser. */
+const semanticFingerprint = (text, variant = ast.LanguageVariant.Standard, syntax = (0, exports.semanticSyntax)(text, variant)) => (0, content_1.scanContent)(text, languageVariant(variant), syntax)(0, text.length, true);
 exports.semanticFingerprint = semanticFingerprint;

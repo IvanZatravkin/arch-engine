@@ -46,9 +46,13 @@ const childModule = (
   files: Readonly<Record<string, string>>,
   roots: readonly string[],
   pathIndex: ReturnType<typeof createPythonPathIndex>,
-): PyModuleTarget => resolvePythonModulePath(
-  1, name, base.kind === "module" ? base.file : `${base.dir}/__init__.py`, files, roots, pathIndex,
-);
+): PyModuleTarget => {
+  const target = resolvePythonModulePath(
+    1, name, base.kind === "module" ? base.file : `${base.dir}/__init__.py`, files, roots, pathIndex,
+  );
+  return base.rootKind !== undefined && (target.kind === "module" || target.kind === "namespace")
+    ? { ...target, rootKind: base.rootKind } : target;
+};
 
 export const resolvePythonImports: ResolvePythonImports = ({
   files, extractedByFile, modulesByFile, declarationsByFile, provider,
@@ -154,6 +158,7 @@ export const resolvePythonImports: ResolvePythonImports = ({
     const { id, location } = entryLocation(provider, file, entry);
     const importedName = entry.importedName ?? entry.fullModulePath;
     const attrs: Record<string, string | number | readonly string[]> = { names: [importedName] };
+    if ((target.kind === "module" || target.kind === "namespace") && target.rootKind !== undefined) attrs.rootKind = target.rootKind;
     let to: string | undefined;
     let toText: string | undefined;
     let resolved = true;

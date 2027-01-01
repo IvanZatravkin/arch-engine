@@ -31,12 +31,13 @@ const wgsl = (options) => {
             const sourceModules = [...new Set(globs.flatMap((glob) => (0, source_globs_1.filesForPattern)(files, glob, excluded)))].sort()
                 .map((filePath) => ({ filePath, kind: "production" }));
             const context = {
-                ...contextFlags, files, project: undefined, rootDirectory: files.root, sourceModules,
+                ...contextFlags, files, session: undefined, rootDirectory: files.root, sourceModules,
             };
             return collectWgslProvider(context, options.parser, universe, options.weslRoot, options.compose ?? []);
         },
         configKey: (0, cache_1.canonicalConfigKey)({
             compose: options.compose ?? [], excludedDirectories: excluded, factsVersion: 7, globs, name: "wgsl", parserKey,
+            selectionVersion: source_globs_1.SOURCE_SELECTION_VERSION,
             ...(options.weslRoot === undefined ? {} : { weslRoot: options.weslRoot }),
         }),
         excludedDirectories: excluded,

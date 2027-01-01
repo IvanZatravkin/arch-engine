@@ -10,7 +10,7 @@ import type { Entity, Limit, Relation } from "./schema";
 import type { Store } from "./store";
 
 /** The fact family a step needs, when one provider could lack it. */
-const TARGET_FAMILIES = ["relation:calls", "relation:constructs", "relation:references", "relation:type-references"];
+const TARGET_FAMILIES = ["relation:calls", "relation:constructs", "relation:jsx", "relation:references", "relation:type-references"];
 const RUST_MODULE_ATTRS = new Set([
   "isCrateRoot", "crateRootKind", "allReachableViaCfgTest", "declaresModules", "passThrough", "impureBarrelLine",
 ]);
@@ -33,7 +33,7 @@ const familyOf = (step: Step, input: readonly Entity[] = [], eligible: readonly 
   switch (step[0]) {
     case "files": return [filesStepFilter(step as Extract<Step, readonly ["files", ...unknown[]]>).crate !== undefined ? "crates" : "module"];
     case "packages": return [step[1]?.kind === undefined ? "package" : `package:${step[1].kind}`];
-    case "declarations": return ["declaration"];
+    case "declarations": return ["declaration", ...(step[1]?.exported === undefined ? [] : ["declaration:exported"])];
     case "extensions": return step[1]?.kind === "git-history-by-file" || step[1]?.kind === "cpu-profile-by-function"
       ? [step[1].kind] : [step[1]?.kind === undefined ? "extension" : `extension:${step[1].kind}`];
     case "members": return ["member"];
@@ -93,7 +93,7 @@ const familyOf = (step: Step, input: readonly Entity[] = [], eligible: readonly 
   }
 };
 
-const familyProviders = (step: Step): readonly string[] | undefined => {
+export const familyProviders = (step: Step): readonly string[] | undefined => {
   if (step[0] === "extensions" && step[1]?.kind === "git-history-by-file") return ["git-history"];
   if (step[0] === "extensions" && step[1]?.kind === "cpu-profile-by-function") return ["cpu-profile"];
   if (step[0] === "packages" && step[1]?.kind === "external") return ["typescript", "rust"];
@@ -169,7 +169,7 @@ const uncollected = (store: Store, step: Step, index: number, eligible: readonly
     const families = familyOf(step, input, step[0] === "where" ? [provider] : eligible);
     return families.filter((family) => (family !== "git-history-by-file" || provider === "git-history") &&
       (family !== "cpu-profile-by-function" || provider === "cpu-profile") &&
-      !hasFamily(store.collected.get(provider) ?? new Set<string>(), family)).map((family) => ({
+      !hasFamily(store.collected.get(provider) ?? new Set<string>(), family, provider)).map((family) => ({
       detail: `${provider} collects no ${family} facts (step ${index + 1}, ${labelOf(step)}), so an empty answer would not mean none exist`,
       kind: "not-collected", provider,
     }));
@@ -179,7 +179,8 @@ const matchesFamily = (families: readonly string[], family: string): boolean =>
   families.some((item) => item === family || (item !== "wgsl:canonical" && family !== "wgsl:canonical" &&
     (item.startsWith(`${family}:`) || family.startsWith(`${item}:`))));
 
-const hasFamily = (collected: ReadonlySet<string>, family: string): boolean => collected.has(family);
+const hasFamily = (collected: ReadonlySet<string>, family: string, provider: string): boolean =>
+  family === "declaration:exported" ? ["typescript", "rust", "go", "python"].includes(provider) : collected.has(family);
 
 interface StepSelection {
   readonly entityIds: ReadonlySet<string>;
@@ -190,25 +191,26 @@ interface StepSelection {
 }
 
 const extensionLimits = (
-  store: Store,
-  step: Step,
-  eligible: readonly string[],
-  input: readonly Entity[],
+  store: Store, step: Step, eligible: readonly string[], input: readonly Entity[],
   output: readonly Entity[],
   selection: StepSelection,
 ): Limit[] => {
   const families = familyOf(step, input, eligible);
   if (families.length === 0) return [];
   const reverse = step[0] === "importedBy" || step[0] === "sources";
+  const typeOnly = step[0] === "imports" || step[0] === "importedBy" || step[0] === "reachable" ? step[1]?.typeOnly : undefined;
   return store.limits.filter((limit) => {
     const scope = store.scopeOf(limit);
     if (scope === undefined || !families.some((family) => scope.families.some((candidate) => matchesFamily([candidate], family)))) return false;
     if (limit.provider !== undefined && !eligible.includes(limit.provider)) return false;
+    if (limit.relation === "imports" && typeOnly !== undefined && limit.typeOnly !== undefined && limit.typeOnly !== typeOnly) return false;
     if (limit.relation === "imports" && scope.subjects !== undefined) {
       const sites = scope.subjects;
       return selection.traversed.some(({ site }) => site !== undefined && sites.includes(site));
     }
     if (!selection.scoped) return true;
+    if (step[0] === "members" && limit.provider === "go" && scope.subjects !== undefined)
+      return input.some(({ id }) => scope.subjects?.includes(id));
     if (scope.subjects !== undefined || scope.paths !== undefined) {
       return (scope.subjects?.some((id) => selection.entityIds.has(id)) ?? false) ||
         (scope.paths?.some((file) => selection.paths.has(file)) ?? false);
@@ -238,7 +240,7 @@ const boundaryLimits = (store: Store, step: Step, input: readonly Entity[], outp
     kind === "uncaptured" && location !== undefined && targetFile !== undefined &&
     (name === "targets" ? relation === "symbols" && sites.has(`${location.file}:${location.line}:${location.column ?? 1}`)
       : relation !== "symbols" && consumerFiles.has(location.file)) &&
-    (typeOnly === undefined || typeOnly === edgeType));
+    (typeOnly === undefined || edgeType === undefined || typeOnly === edgeType));
 };
 
 /** Limits produced while evaluating one query step. */

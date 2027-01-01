@@ -22,11 +22,11 @@ export interface AnchorRow {
 export type Flag =
   | AnchorFailure
   | "unregistered" | "undeclared" | "incomplete" | "empty-scope" | "empty-target" | "below-min-population"
-  | "outside-scope" | "stale" | "fully-baselined" | "report-only" | "ok";
+  | "outside-scope" | "new-findings" | "stale" | "fully-baselined" | "report-only" | "ok";
 
 export const FLAGS: readonly Flag[] = [
   "unregistered", "undeclared", "anchor-incomplete", "anchor-missing", "anchor-ambiguous", "incomplete", "empty-scope", "empty-target", "below-min-population",
-  "outside-scope", "stale", "fully-baselined", "report-only", "ok",
+  "outside-scope", "new-findings", "stale", "fully-baselined", "report-only", "ok",
 ];
 
 export interface RuleRow {
@@ -60,7 +60,13 @@ export interface RuleRow {
 export interface Census {
   readonly v: 1;
   readonly snapshot: SnapshotIdentity;
-  readonly baseline?: { readonly file: string; readonly entries: number; readonly stale: readonly BaselineEntry[] };
+  readonly baseline?: {
+    readonly file: string;
+    readonly entries: number;
+    /** Total stale entries before `limitCensus` cuts `stale`. */
+    readonly staleCount?: number;
+    readonly stale: readonly BaselineEntry[];
+  };
   /** Totals over every rule, whatever the limit cut from `rules`. */
   readonly summary: { readonly rules: number; readonly gating: number; readonly unregistered: number };
   readonly rules: readonly RuleRow[];

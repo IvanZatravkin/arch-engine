@@ -3,7 +3,7 @@ Generic finding/rule contracts, legacy `runArchitecture` runner, source-glob mat
 
 ## What lives here
 - `index.ts`: Defines `FindingSource`, `ArchitectureFinding`, `ArchitectureRule`, `finding`, and re-exports runner and glob helpers.
-- `runner.ts`: `collectArchitectureFacts` and `runArchitecture` capture/open a `SnapshotFileSystem`, load `ts-morph` when `sourceTreeQuery` is used, run queries/rules, and enforce `compat.strict`.
+- `runner.ts`: `collectArchitectureFacts` and `runArchitecture` use one TypeScript 7 session per `sourceTreeQuery` run, keep tree-only queries compiler-free and enforce `compat.strict`.
 - `source-globs.ts`: `SOURCE_GLOB`, `isSourceFile`, `globRegex`, `isExcludedDirectory`, `filesForPattern`, `uncapturedForPatterns`.
 - `toml.ts`: `loadTomlParser` loads optional `toml-eslint-parser` across CJS/ESM via `createRequire`.
 - `runner.test.ts`, `strict-compat.test.ts`: Unit tests for fact collection, runner validation, and strict limit throwing.

@@ -24,8 +24,8 @@ exports.contextFlags = {
     includeOutOfScopeEdges: true, includeSymbolRelations: true, includeTypeImportEdges: true,
     layers: [], sourceRoots: ["."],
 };
-const contextFor = (files, sourceModules, project, includeReviewEvidence = false, flags = exports.contextFlags) => ({
-    ...flags, files, includeReviewEvidence, project, rootDirectory: files.root, sourceModules,
+const contextFor = (files, sourceModules, session, includeReviewEvidence = false, flags = exports.contextFlags) => ({
+    ...flags, files, includeReviewEvidence, session, rootDirectory: files.root, sourceModules,
 });
 exports.contextFor = contextFor;
 const moduleKind = (filePath) => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filePath) ? "test" : "production";
@@ -39,7 +39,6 @@ const universeOf = (files, globs, skip, excludedPaths = []) => {
     const population = new Set([...files.listFiles(), ...files.provenance.limits.map(({ path: filePath }) => filePath)]);
     return [...population].filter((filePath) => patterns.some((pattern) => pattern.test(filePath)) &&
         !(0, project_options_1.isExcludedPath)(filePath, excludedPaths) &&
-        !skip.some((directory) => filePath === directory || filePath.startsWith(`${directory}/`)) &&
-        !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(filePath), skip)).sort();
+        !(0, source_globs_1.isExcludedDirectory)(filePath, skip)).sort();
 };
 exports.universeOf = universeOf;

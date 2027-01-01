@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "@jest/globals";
 import { Language } from "web-tree-sitter";
 
-import { canonicalConfigKey } from "../engine/cache";
-import { openEngine } from "../engine";
+import { SOURCE_SELECTION_VERSION } from "../core/source-globs";
+import { createMemoryStoreCache, openEngine } from "../engine";
+import { canonicalConfigKey, storeCacheKey, type CachedStorePayload } from "../engine/cache";
 import { excluded } from "../engine/provider";
-import { SnapshotFileSystem, snapshotFromFiles } from "../snapshot";
+import { createSnapshot, SnapshotFileSystem, snapshotFromFiles } from "../snapshot";
+import { STORE_CACHE_VERSION } from "../snapshot/store-cache";
 import {
   GO_TREE_SITTER_TABLE, PYTHON_TREE_SITTER_TABLE, RUBY_TREE_SITTER_TABLE,
   createTreeSitterProvider, grammarWasmPath, loadTreeSitterLanguage, treeSitterFactsKey,
@@ -118,11 +120,18 @@ describe("tree-sitter scope resolver hook", () => {
     const ruby = createTreeSitterProvider(RUBY_TREE_SITTER_TABLE, { runtime: rubyRuntime });
     expect(go.configKey).toBe(canonicalConfigKey({
       excludedDirectories: excluded, globs: GO_TREE_SITTER_TABLE.language.sourceGlobs,
-      id: `go:${goRuntime.grammarSha256}:${goRuntime.querySha256}:v1`,
+      id: `go:${goRuntime.grammarSha256}:${goRuntime.querySha256}:v3`,
+      selectionVersion: SOURCE_SELECTION_VERSION,
     }));
     expect(ruby.configKey).toBe(canonicalConfigKey({
       excludedDirectories: excluded, globs: RUBY_TREE_SITTER_TABLE.language.sourceGlobs,
       id: `ruby:${rubyRuntime.grammarSha256}:${rubyRuntime.querySha256}:v1`,
+      selectionVersion: SOURCE_SELECTION_VERSION,
+    }));
+    expect(createTreeSitterProvider(PYTHON_TREE_SITTER_TABLE, { runtime: pythonRuntime }).configKey).toBe(canonicalConfigKey({
+      excludedDirectories: excluded, globs: PYTHON_TREE_SITTER_TABLE.language.sourceGlobs,
+      id: `python:${pythonRuntime.grammarSha256}:${pythonRuntime.querySha256}:v2:${PYTHON_TREE_SITTER_TABLE.resolver?.version ?? ""}`,
+      selectionVersion: SOURCE_SELECTION_VERSION,
     }));
     const engine = openEngine(snapshotFromFiles({
       "main.go": "package main\nfunc run() {}\n",
@@ -136,5 +145,55 @@ describe("tree-sitter scope resolver hook", () => {
       expect(imports.limits.some(({ kind, provider: owner }) => kind === "not-collected" && owner === provider)).toBe(true);
       expect(calls.limits.some(({ kind, provider: owner }) => kind === "not-collected" && owner === provider)).toBe(true);
     }
+  });
+
+  it("misses a Python cache with the old key when an omitted root file is now in scope", () => {
+    const snapshot = createSnapshot({
+      files: {}, label: "tree-sitter-selection-cache", source: "memory",
+      uncaptured: [{ kind: "file", path: "main.py", reason: "not-selected" }],
+    });
+    const provider = createTreeSitterProvider(PYTHON_TREE_SITTER_TABLE, {
+      excludedDirectories: ["."], runtime: pythonRuntime,
+    });
+    const provenance = new SnapshotFileSystem(snapshot).provenance;
+    const previousConfig = JSON.parse(provider.configKey!) as Record<string, unknown>;
+    delete previousConfig.selectionVersion;
+    const oldProvider = { ...provider, configKey: JSON.stringify(previousConfig) };
+    const oldKey = storeCacheKey(provenance, [oldProvider])!;
+    const cache = createMemoryStoreCache();
+    const stale: CachedStorePayload = {
+      catalogs: [], key: oldKey,
+      outputs: [{
+        collected: ["declaration", "module"], entities: [], limits: [], provider: "python", relations: [], universe: [],
+      }],
+      v: STORE_CACHE_VERSION,
+    };
+    cache.set(oldKey, stale);
+
+    expect(storeCacheKey(provenance, [provider])).not.toBe(oldKey);
+    const result = openEngine(snapshot, { cache, providers: [provider] }).query().files("main.py").expect(0);
+    expect([result.count, result.ok, result.limits.map(({ kind, provider: owner, location }) => [kind, owner, location?.file])])
+      .toEqual([0, false, [["uncaptured", "python", "main.py"]]]);
+  });
+
+  it("filters exported Go and Python declarations while Ruby remains not collected", () => {
+    const providers = [
+      createTreeSitterProvider(GO_TREE_SITTER_TABLE, { runtime: goRuntime }),
+      createTreeSitterProvider(PYTHON_TREE_SITTER_TABLE, { runtime: pythonRuntime }),
+      createTreeSitterProvider(RUBY_TREE_SITTER_TABLE, { runtime: rubyRuntime }),
+    ];
+    const engine = openEngine(snapshotFromFiles({
+      "main.go": "package main\ntype Visible struct{}\ntype hidden struct{}\n",
+      "main.py": "def visible(): pass\ndef _hidden(): pass\n",
+      "main.rb": "class Visible; end\nclass Hidden; end\n",
+    }), { cache: false, providers });
+    const exported = engine.query().declarations({ exported: true }).all();
+    const unexported = engine.query().declarations({ exported: false }).all();
+    expect(exported.items.filter(({ provider }) => provider === "go").map(({ name }) => name)).toEqual(["Visible"]);
+    expect(exported.items.filter(({ provider }) => provider === "python").map(({ name }) => name)).toEqual(["visible"]);
+    expect(unexported.items.filter(({ provider }) => provider === "go").map(({ name }) => name)).toEqual(["hidden"]);
+    expect(unexported.items.filter(({ provider }) => provider === "python").map(({ name }) => name)).toEqual(["_hidden"]);
+    expect(exported.limits).toContainEqual(expect.objectContaining({ kind: "not-collected", provider: "ruby" }));
+    expect(unexported.limits).toContainEqual(expect.objectContaining({ kind: "not-collected", provider: "ruby" }));
   });
 });

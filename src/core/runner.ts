@@ -1,12 +1,11 @@
-/** Purpose: Load one typed project, collect generic facts, and run supplied rules. */
+/** Purpose: Collect generic facts over an optional typed session and run supplied rules. */
 import path from "node:path";
 
-import type { CompilerOptions } from "ts-morph";
+import type { RawCompilerOptions } from "typescript7/sync";
 
 import {
   collectFactCatalog,
   createCodebaseModel,
-  loadQueryProject,
   sourceTreeFactsKey,
   sourceTreeQuery,
   type CodebaseModel,
@@ -15,6 +14,7 @@ import {
   type SourceModuleInput,
   type SourceModuleKind,
 } from "../querying";
+import { withQuerySession } from "../querying/ts7-session";
 import {
   SnapshotFileSystem,
   captureDirectory,
@@ -47,7 +47,7 @@ interface ArchitectureConfig {
   readonly dependencyTypes?: "installed";
   readonly queries: readonly FactQuery<unknown>[];
   readonly tsConfigFilePath?: string;
-  readonly compilerOptions?: CompilerOptions;
+  readonly compilerOptions?: RawCompilerOptions & { readonly pathsBasePath?: string };
   readonly excludedDirectories?: readonly string[];
   readonly sourceGlobs: readonly string[];
   readonly sourceRoots: readonly string[];
@@ -59,6 +59,8 @@ interface ArchitectureConfig {
 /** Any query keyed `source-tree` (the TypeScript singleton or another provider) selects source files from the globs. */
 const discoversSources = (config: ArchitectureConfig): boolean =>
   config.queries.some(({ key }) => key.id === sourceTreeFactsKey.id);
+
+const PNPM_WORKSPACE_PATH = "pnpm-workspace.yaml";
 
 const validateConfig = (config: ArchitectureConfig): void => {
   if (config.queries.length === 0) throw new Error("Architecture config must declare queries.");
@@ -97,10 +99,15 @@ const filesFor = (input: string | SnapshotInput | SnapshotFileSystem, config: Ar
   const dependencies = config.dependencyTypes === "installed" ? installedDependencyTypes() : undefined;
   if (typeof input !== "string") return new SnapshotFileSystem(input, dependencies);
   const sources = config.sourceGlobs.map(globRegex);
+  const excluded = config.excludedDirectories ?? [];
+  // Source-tree resolution reads pnpm-workspace.yaml for workspace membership; defaultCapture only selects TS/JS/JSON.
+  const needsWorkspaceManifest = config.queries.includes(sourceTreeQuery);
   // A glob such as `**/*.ts` also matches excluded directories; those are never sources, so they must not take the first budget.
-  const required = (filePath: string) => sources.some((source) => source.test(filePath)) &&
-    !isExcludedDirectory(path.posix.dirname(filePath), config.excludedDirectories ?? []);
-  const inScope = (filePath: string) => !isExcludedDirectory(path.posix.dirname(filePath), config.excludedDirectories ?? []);
+  const required = (filePath: string) =>
+    (needsWorkspaceManifest && filePath === PNPM_WORKSPACE_PATH) ||
+    (sources.some((source) => source.test(filePath)) &&
+      !isExcludedDirectory(path.posix.dirname(filePath), excluded));
+  const inScope = (filePath: string) => !isExcludedDirectory(path.posix.dirname(filePath), excluded);
   const queried = (filePath: string) => inScope(filePath) && config.queries.some((query) => query.captures?.(filePath) === true);
   return new SnapshotFileSystem(captureDirectory(input, path.basename(path.resolve(input)), {
     ...config.captureLimits, capture: defaultCapture, queried, required,
@@ -131,9 +138,6 @@ const collectArchitectureFacts = (
       name,
       root: path.resolve(rootDirectory, layerPath),
     })),
-    project: typed
-      ? loadQueryProject(files, config.tsConfigFilePath ?? "", sourceModules, config.compilerOptions)
-      : undefined,
     rootDirectory,
     sourceModules,
     sourceRoots: config.sourceRoots,
@@ -142,7 +146,11 @@ const collectArchitectureFacts = (
       ? uncapturedForPatterns(files, config.sourceGlobs, config.excludedDirectories ?? [])
       : [],
   };
-  const model = createCodebaseModel(collectFactCatalog(context, config.queries));
+  const collect = (input: QueryContext) => createCodebaseModel(collectFactCatalog(input, config.queries));
+  const model = typed ? withQuerySession({
+    files, sourceModules, tsconfig: config.tsConfigFilePath, compilerOptions: config.compilerOptions,
+    review: false, supportPaths: [], declarationPaths: [],
+  }, (session) => collect({ ...context, session })) : collect(context);
   if (config.compat?.strict) {
     const excluded = config.excludedDirectories ?? [];
     const inScope = (filePath: string) => !isExcludedDirectory(path.posix.dirname(filePath), excluded);
@@ -153,7 +161,8 @@ const collectArchitectureFacts = (
       : [];
     const queryPaths = files.provenance.limits.flatMap(({ path: filePath }) =>
       config.queries.some((query) => query.captures?.(filePath) === true) ? [filePath] : []);
-    const scopedPaths = new Set([...sourcePaths, ...resolutionPaths.filter(inScope), ...queryPaths.filter(inScope)]);
+    const workspaceManifestPaths = typed ? [PNPM_WORKSPACE_PATH] : [];
+    const scopedPaths = new Set([...sourcePaths, ...resolutionPaths.filter(inScope), ...workspaceManifestPaths, ...queryPaths.filter(inScope)]);
     const strictLimit = files.provenance.limits.find(({ kind, path: filePath }) => kind !== "directory" && scopedPaths.has(filePath));
     if (strictLimit !== undefined) throw new Error(`Snapshot limit (${strictLimit.reason}): ${strictLimit.path}`);
   }

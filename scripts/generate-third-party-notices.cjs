@@ -30,9 +30,10 @@ const resolveLockEntry = (name, version) => {
   if (typeof version !== "string" || !version || version.startsWith("link:")) {
     throw new Error(`No locked version for production dependency ${name}`);
   }
-  const key = `${name}@${version}`;
-  const targetRef = version.startsWith("npm:") ? version.slice(4) : key;
-  return { key, identity: packageIdentity(targetRef) };
+  // pnpm records an npm alias with the resolved package name in its version field.
+  const ref = version.replace(/^npm:/, "");
+  const key = ref.split("(")[0].lastIndexOf("@") > 0 ? ref : `${name}@${ref}`;
+  return { key, identity: packageIdentity(key) };
 };
 
 const lockedRuntimeClosure = (lock) => {
@@ -265,7 +266,9 @@ const generate = (root, run = execFileSync) => {
     const installed = flatten(JSON.parse(runPnpm(run, root, ["licenses", "ls", "--json", "--prod"])));
     for (const entry of installed) {
       for (const [index, version] of (entry.versions ?? []).entries()) {
-        installedByKey.set(`${entry.name}@${version}`, { ...entry, version, packagePath: entry.paths?.[index] });
+        const dep = lock.importers["."].dependencies?.[entry.name];
+        const identity = dep?.specifier?.startsWith("npm:") ? resolveLockEntry(entry.name, dep.version).identity : entry;
+        installedByKey.set(`${identity.name}@${version}`, { ...entry, name: identity.name, version, packagePath: entry.paths?.[index] });
       }
     }
     usedLicensesCommand = true;
@@ -329,20 +332,19 @@ const generate = (root, run = execFileSync) => {
     );
   }
 
-  const common = runtimeEntries.find(({ name }) => name === "@ts-morph/common");
-  if (common) {
-    if (!common.packagePath) throw new Error("Cannot locate the @ts-morph/common package containing bundled TypeScript");
-    const bundled = readFileSync(path.join(common.packagePath, "dist/typescript.js"), "utf8");
-    const version = bundled.match(/\bvar version = "([^"]+)";/)?.[1];
-    if (!version || !bundled.includes("Licensed under the Apache License, Version 2.0")) {
-      throw new Error("Bundled TypeScript version or Apache-2.0 attribution is missing");
+  const typescriptRuntime = runtimeEntries.find(({ name }) => name === "typescript");
+  if (typescriptRuntime) {
+    if (typeof typescriptRuntime.packagePath !== "string" || !typescriptRuntime.packagePath.trim()) {
+      throw new Error("Cannot locate the typescript runtime package for Apache-2.0 attribution");
     }
-    sections.push("## Bundled TypeScript runtime", "", lineFor({
-      name: "typescript",
-      version,
-      license: "Apache-2.0",
-      url: "https://github.com/microsoft/TypeScript",
-    }), "");
+    const licensePath = path.join(typescriptRuntime.packagePath, "LICENSE");
+    const licenseText = existsSync(licensePath) ? readFileSync(licensePath, "utf8") : "";
+    if (!licenseText.includes("Apache License") || !licenseText.includes("Version 2.0")) {
+      throw new Error("TypeScript runtime Apache-2.0 attribution is missing");
+    }
+    if (!existsSync(path.join(typescriptRuntime.packagePath, "NOTICE.txt"))) {
+      throw new Error("TypeScript runtime NOTICE.txt is missing");
+    }
   }
 
   const cargoLock = path.join(root, "src/wgsl/naga-bridge/Cargo.lock");

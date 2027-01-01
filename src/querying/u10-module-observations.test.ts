@@ -1,16 +1,46 @@
+import { Hash } from "node:crypto";
 import path from "node:path";
 
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
 
 import { withArchitectureFixture } from "../testing";
 
 import { semanticFingerprint } from "./content-evidence";
 import { collectModuleObservations } from "./module-observations";
-import { collectFactCatalog, createCodebaseModel, sourceTreeFactsKey, sourceTreeQuery } from "./index";
-import { collectSourceTree } from "./source-tree";
+import { collectFactCatalog, createCodebaseModel, requireQuerySession, type QueryContext, sourceTreeFactsKey, sourceTreeQuery } from "./index";
+import { collectImportTree, collectSourceTree } from "./source-tree";
 import type { ModuleObservation } from "./typescript-evidence";
 
+const reviewOf = (context: QueryContext) => collectSourceTree({
+  ...context, includeSymbolRelations: true, includeEndPositions: true, includeTypeImportEdges: true,
+});
+
 describe("canonical module observations", () => {
+  it("reads and fingerprints the full import site only when collecting review evidence", () => {
+    withArchitectureFixture({
+      "src/app.ts": "import './dep'; export const value = 1;",
+      "src/dep.ts": "export {};",
+    }, (context) => {
+      const statement = requireQuerySession(context).sourceFor("src/app.ts")!.statements[0];
+      const text = jest.spyOn(statement, "getText");
+      const digest = jest.spyOn(Hash.prototype, "digest");
+      try {
+        const imports = collectImportTree(context);
+        expect(imports.consumers).toMatchObject([{ consumer: "src/app.ts", target: "src/dep.ts" }]);
+        expect(text).not.toHaveBeenCalled();
+        expect(digest).not.toHaveBeenCalled();
+
+        const sites = reviewOf(context).typescriptEvidence!.moduleSites;
+        expect(sites).toMatchObject([{ text: "import './dep';" }]);
+        expect(text).toHaveBeenCalled();
+        expect(digest.mock.results).toContainEqual({ type: "return", value: sites[0].fingerprint });
+      } finally {
+        digest.mockRestore();
+        text.mockRestore();
+      }
+    });
+  });
+
   it("classifies internal, external, unclassified, local-missing with candidates, and dynamic sites", () => {
     withArchitectureFixture({
       "package.json": JSON.stringify({ dependencies: { "known-package": "1" } }),
@@ -23,12 +53,21 @@ describe("canonical module observations", () => {
         "const route: string = \"./dynamic\"; import(route);",
       ].join("\n"),
     }, (context) => {
+      const review = reviewOf(context);
+      const observations = review.typescriptEvidence!.moduleSites;
+      const externalImports = review.externalImports!;
+      const session = requireQuerySession(context);
       const modules = context.sourceModules.map((module) => ({
         ...module,
         absolutePath: path.resolve(context.rootDirectory, module.filePath),
       }));
-      const files = new Map(modules.map(({ absolutePath }) => [absolutePath, context.project.getSourceFile(absolutePath)!]));
-      const { observations, externalImports } = collectModuleObservations(context, modules, files);
+      const files = new Map(modules.map(({ absolutePath }) => [absolutePath, session.sourceFor(absolutePath)!]));
+      const ordinary = collectModuleObservations(context, modules, files);
+      expect(ordinary.observations).toEqual([]);
+      const imports = collectImportTree({ ...context, includeEndPositions: true });
+      expect(imports.consumers).toEqual(review.consumers);
+      expect(imports.unresolvedImports).toEqual(review.unresolvedImports);
+      expect(imports.externalImports).toEqual(externalImports);
       const view = (site: ModuleObservation) => ({
         kind: site.kind,
         specifier: site.specifier,
@@ -69,7 +108,11 @@ describe("canonical module observations", () => {
           start: 162, end: 175, text: "import(route)",
         },
       ]);
-      expect(observations.every(({ fingerprint, text }) => fingerprint === semanticFingerprint(text))).toBe(true);
+      for (const { fingerprint, text } of observations) {
+        // The dynamic site ends at the closing parenthesis, inside its surrounding expression statement.
+        const syntax = text === "import(route)" ? { regexSpans: [], statementEnds: [] } : undefined;
+        expect(fingerprint).toBe(semanticFingerprint(text, false, syntax));
+      }
       expect(externalImports.map(({ packageName }) => packageName)).toEqual(["known-package", "unknown-package"]);
     });
   });
@@ -84,12 +127,7 @@ describe("canonical module observations", () => {
         "export type { Shape } from \"./target\";",
       ].join(" "),
     }, (context) => {
-      const modules = context.sourceModules.map((module) => ({
-        ...module,
-        absolutePath: path.resolve(context.rootDirectory, module.filePath),
-      }));
-      const files = new Map(modules.map(({ absolutePath }) => [absolutePath, context.project.getSourceFile(absolutePath)!]));
-      const { observations } = collectModuleObservations(context, modules, files);
+      const observations = reviewOf(context).typescriptEvidence!.moduleSites;
       // Observations follow source order; moduleEdges below keep the syntax-category order.
       expect(observations.map(({ kind, specifier }) => [kind, specifier])).toEqual([
         ["type-import", "./target"],
@@ -164,9 +202,11 @@ describe("canonical module observations", () => {
     }, (context) => {
       const entryFile = path.resolve(context.rootDirectory, "packages/a/src/index.ts");
       const targetFile = path.resolve(context.rootDirectory, "packages/b/src/index.ts");
-      expect(
-        context.project.getSourceFile(entryFile)?.getImportDeclarations()[0]?.getModuleSpecifierSourceFile()?.getFilePath(),
-      ).toBe(targetFile);
+      const session = requireQuerySession(context);
+      const [literal] = session.sourceFor(entryFile)!.imports;
+      const [symbol] = session.symbols([literal]);
+      const [declaration] = session.symbolDeclarations([symbol!])[0];
+      expect(declaration?.getSourceFile().fileName).toBe(targetFile);
 
       const facts = collectSourceTree(context);
       expect(facts.consumers).toEqual([
@@ -203,13 +243,19 @@ describe("canonical module observations", () => {
       "src/a#x.ts": "export const value = 1;",
       "src/entry.ts": "import { value } from \"./a#x\"; export const result = value;",
     }, (context) => {
-      const modules = context.sourceModules.map((module) => ({
-        ...module,
-        absolutePath: path.resolve(context.rootDirectory, module.filePath),
-      }));
-      const files = new Map(modules.map(({ absolutePath }) => [absolutePath, context.project.getSourceFile(absolutePath)!]));
-      const { observations } = collectModuleObservations(context, modules, files);
+      const observations = reviewOf(context).typescriptEvidence!.moduleSites;
       expect(observations.map(({ target }) => target)).toEqual([{ state: "internal", file: "src/a#x.ts" }]);
+    });
+  });
+
+  it("applies baseUrl before the paths origin for local missing candidates", () => {
+    withArchitectureFixture({
+      "tsconfig.json": JSON.stringify({ compilerOptions: { baseUrl: "src", paths: { "@/*": ["lib/*"] } } }),
+      "src/app.ts": "import '@/x';",
+    }, (context) => {
+      expect(reviewOf(context).typescriptEvidence!.moduleSites.map(({ target }) => target)).toEqual([
+        { state: "local-missing", candidates: ["src/lib/x"], reason: "tsconfig paths: @/*" },
+      ]);
     });
   });
 
@@ -220,12 +266,7 @@ describe("canonical module observations", () => {
       "packages/one/package.json": JSON.stringify({ name: "dup" }),
       "src/entry.ts": "import \"dup\";",
     }, (context) => {
-      const modules = context.sourceModules.map((module) => ({
-        ...module,
-        absolutePath: path.resolve(context.rootDirectory, module.filePath),
-      }));
-      const files = new Map(modules.map(({ absolutePath }) => [absolutePath, context.project.getSourceFile(absolutePath)!]));
-      const { observations } = collectModuleObservations(context, modules, files);
+      const observations = reviewOf(context).typescriptEvidence!.moduleSites;
       expect(observations.map(({ target }) => target)).toEqual([{
         state: "local-missing",
         candidates: ["packages/one", "packages/two"],

@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import type { collectImportTree } from "../querying/source-tree";
+import type { ReviewSourceTree } from "../querying/typescript-evidence";
 import type { DeclarationRef, SourceDeclarationFact, SourceModuleFact, SourceTreeFacts, SymbolDeclarationRef, SymbolRelationKind } from "../querying/source-tree-facts";
 
 import { idOf, siteIdOf, type Attrs, type Entity, type Limit, type LimitScope, type Location, type Relation, type RelationKind } from "./schema";
@@ -36,7 +37,7 @@ const rustModuleAttrs = (mod: SourceModuleFact): Attrs => ({
   ...(mod.modulePath === undefined ? {} : { modulePath: mod.modulePath }),
 });
 
-type Tree = SourceTreeFacts | ReturnType<typeof collectImportTree>;
+type Tree = ReviewSourceTree | ReturnType<typeof collectImportTree>;
 
 const familiesOf = (language: Language, tree: SourceTreeFacts | undefined): ReadonlySet<string> => new Set([
   "module", ...(tree ? ["declaration"] : []), "imports",
@@ -239,6 +240,19 @@ export const normaliseSourceTree = (language: Language, tree: Tree): ProviderOut
       kind: "uncaptured", location: { file: relation.evidence.filePath, line: relation.evidence.line, column: relation.evidence.column },
       provider, relation: "symbols", targetFile: target.filePath,
     });
+  }
+  // An ambiguous site has no single relation target. Missing declarations can
+  // still limit a targets() query, even when no candidate proves a unique edge.
+  for (const site of full?.typescriptEvidence?.symbolSites ?? []) {
+    if (!site.candidates || site.target || !site.reason) continue;
+    const { file, line, column } = site.span;
+    for (const targetFile of new Set(site.candidates.map((candidate) => candidate.file))) {
+      if (moduleFiles.has(targetFile) || path.isAbsolute(targetFile) || targetFile.split("/").includes("node_modules")) continue;
+      limits.push({
+        detail: `${targetFile} is a candidate symbol target outside the ${provider} provider universe`,
+        kind: "uncaptured", location: { file, line, column }, provider, relation: "symbols", targetFile,
+      });
+    }
   }
   for (const { consumer, target, line, typeOnly, outOfScope } of tree.consumers) {
     if (outOfScope !== true) continue;

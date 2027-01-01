@@ -2,16 +2,28 @@
 
 ## Runtime dependency closure
 
-- `@ts-morph/common@0.29.0` — MIT ([source](https://github.com/dsherret/ts-morph#readme))
-- `balanced-match@4.0.4` — MIT ([source](https://github.com/juliangruber/balanced-match#readme))
-- `brace-expansion@5.0.12` — MIT ([source](https://github.com/juliangruber/brace-expansion#readme))
-- `code-block-writer@13.0.3` — MIT ([source](https://github.com/dsherret/code-block-writer#readme))
-- `fdir@6.5.0` — MIT ([source](https://github.com/thecodrr/fdir#readme))
-- `minimatch@10.2.6` — BlueOak-1.0.0 ([source](https://github.com/isaacs/minimatch#readme))
-- `path-browserify@1.0.1` — MIT ([source](https://github.com/browserify/path-browserify))
-- `picomatch@4.0.7` — MIT ([source](https://github.com/micromatch/picomatch))
-- `tinyglobby@0.2.17` — MIT ([source](https://superchupu.dev/tinyglobby))
-- `ts-morph@28.0.0` — MIT ([source](https://github.com/dsherret/ts-morph#readme))
+- `@typescript/typescript-aix-ppc64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-android-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-darwin-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-darwin-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-freebsd-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-freebsd-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-arm@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-loong64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-mips64el@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-ppc64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-riscv64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-s390x@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-linux-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-netbsd-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-netbsd-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-openbsd-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-openbsd-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-sunos-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-win32-arm64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `@typescript/typescript-win32-x64@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
+- `typescript@7.1.2` — Apache-2.0 ([source](https://www.typescriptlang.org/))
 - `web-tree-sitter@0.27.2` — MIT ([source](https://github.com/tree-sitter/tree-sitter#readme))
 - `yaml@2.9.1` — ISC ([source](https://eemeli.org/yaml/))
 
@@ -46,10 +58,6 @@ Bundled asset: `dist/cjs/rust/tree-sitter-rust.wasm` ([upstream WASM](https://gi
 - Upstream release: [v0.23.1](https://github.com/tree-sitter/tree-sitter-ruby/releases/tag/v0.23.1).
 - Copyright (c) 2016 Rob Rix. Full MIT notice: [LICENSE.ruby.txt](dist/cjs/tree-sitter/grammars/LICENSE.ruby.txt).
 - Bundled asset: `dist/cjs/tree-sitter/grammars/tree-sitter-ruby.wasm` ([upstream WASM](https://github.com/tree-sitter/tree-sitter-ruby/releases/download/v0.23.1/tree-sitter-ruby.wasm), SHA-256 `09a96427d7c72f0613ed470cd9812223fc4a91d6a9c025c0235cc6bd59ff96f4`).
-
-## Bundled TypeScript runtime
-
-- `typescript@6.0.2` — Apache-2.0 ([source](https://github.com/microsoft/TypeScript))
 
 ## Bundled WGSL validator
 

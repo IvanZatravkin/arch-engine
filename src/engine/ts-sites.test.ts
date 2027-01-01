@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { snapshotFromFiles } from "../snapshot";
+import { snapshotFromFiles, type FactProvenance } from "../snapshot";
 import { openEngine, typescript } from "./open";
+import { Query } from "./query";
+import type { Entity } from "./schema";
+import { Store } from "./store";
 
 const engineOf = (files: Readonly<Record<string, string>>) => openEngine(snapshotFromFiles({
   "tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "preserve" } }),
@@ -27,6 +30,51 @@ describe("TypeScript JSX and call-literal sites", () => {
     expect(jsxSite).toMatchObject({ location: { file: "src/view.tsx" }, text: "C" });
     expect(sites).toContainEqual(expect.objectContaining({ subkind: "reference", text: "C" }));
     expect(relations).toContainEqual(expect.objectContaining({ from: jsxSite?.id, kind: "jsx" }));
+  });
+
+  it("answers who renders a component with sources({ kind: \"jsx\" }) and keeps plain calls out", () => {
+    const engine = engineOf({
+      "src/Dialog.tsx": "export function Dialog(): any { return null; }\n",
+      "src/app.tsx": [
+        "import { Dialog } from \"./Dialog\";",
+        "export const App = (): any => <Dialog />;",
+        "export const direct = (): any => Dialog();",
+      ].join("\n"),
+    });
+    const renderers = engine.query().declarations({ name: "Dialog" }).sources({ kind: "jsx" }).all();
+    const callers = engine.query().declarations({ name: "Dialog" }).sources({ kind: "calls" }).all();
+    const jsxSites = engine.query().sites({ kind: "jsx", target: { name: "Dialog" } }).all();
+    const sitesByTarget = engine.query().sites({ target: { name: "Dialog" } }).all();
+    const jsxTarget = engine.query().sites({ kind: "jsx", target: { name: "Dialog" } }).targets({ kind: "jsx" }).one();
+    const genericTarget = engine.query().sites({ kind: "jsx", target: { name: "Dialog" } }).targets().one();
+
+    expect(renderers.items[0]).toMatchObject({ kind: "site", subkind: "jsx", location: { file: "src/app.tsx", line: 2 } });
+    expect(callers.items[0]).toMatchObject({ subkind: "call", location: { file: "src/app.tsx", line: 3 } });
+    expect(jsxSites.items).toMatchObject([expect.objectContaining({ subkind: "jsx", text: "Dialog" })]);
+    expect(sitesByTarget.items).toContainEqual(expect.objectContaining({ subkind: "jsx", text: "Dialog" }));
+    expect([jsxTarget.name, genericTarget.id]).toEqual(["Dialog", jsxTarget.id]);
+  });
+
+  it("reports typed and generic JSX target counts as incomplete when the relation family is absent", () => {
+    const provenance: FactProvenance = {
+      dependencyTypes: "off", limits: [],
+      snapshot: { fingerprint: "jsx-target-family", label: "jsx-target-family", root: "/repo", source: "memory" },
+    };
+    const site: Entity = {
+      certainty: "syntax", id: "jsx:site:src/app.tsx#Dialog@1:1", kind: "site",
+      location: { column: 1, file: "src/app.tsx", line: 1 }, name: "Dialog", provider: "jsx-fixture", subkind: "jsx",
+    };
+    const store = new Store([{
+      collected: new Set(["site:jsx"]), entities: [site], limits: [], provider: "jsx-fixture", relations: [], universe: ["src/app.tsx"],
+    }], provenance);
+    const sites = new Query(store).sites({ kind: "jsx" });
+
+    for (const result of [sites.targets().expect(0), sites.targets({ kind: "jsx" }).expect(0)]) {
+      expect(result.ok).toBe(false);
+      expect(result.limits).toContainEqual(expect.objectContaining({
+        kind: "not-collected", provider: "jsx-fixture", detail: expect.stringContaining("relation:jsx"),
+      }));
+    }
   });
 
   it("binds direct, object, nested and constructed literals to their own call sites", () => {

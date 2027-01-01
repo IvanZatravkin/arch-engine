@@ -1,24 +1,102 @@
 /** Purpose: Resolve local bindings that preserve configured call-result provenance. */
-import { Node as MorphNode, SyntaxKind, type SourceFile } from "ts-morph";
+import * as ast from "typescript7/ast";
 
-import { declarationsOf } from "./symbols";
+import type { QuerySession } from "./ts7-session";
+import type { CompilerSymbol } from "./ts7-session-semantics";
+import { declarationsOf, primeSymbols } from "./ts7-symbols";
 
 type MemberOrigins = ReadonlyMap<string, ReadonlySet<string>>;
 type MutableMemberOrigins = Map<string, Set<string>>;
 type ValueBindings = {
-  readonly objects: Map<MorphNode, MutableMemberOrigins>;
-  readonly values: Map<MorphNode, Set<string>>;
+  readonly declarations: ReadonlyMap<ast.Identifier, readonly ast.Node[]>;
+  readonly objects: Map<ast.Node, MutableMemberOrigins>;
+  readonly source: ast.SourceFile;
+  readonly values: Map<ast.Node, Set<string>>;
+};
+type SourceNodes = {
+  readonly calls: ast.CallExpression[];
+  readonly elements: ast.JsxOpeningLikeElement[];
+  readonly identifiers: ast.Identifier[];
+  readonly properties: (ast.PropertyAssignment | ast.ShorthandPropertyAssignment)[];
+  readonly shorthands: ast.ShorthandPropertyAssignment[];
+  readonly variables: ast.VariableDeclaration[];
 };
 
-const bindingDeclarations = (node: MorphNode): MorphNode[] =>
-  [node, ...node.getDescendants()]
-    .filter(MorphNode.isIdentifier)
-    .flatMap((identifier) => {
-      const parent = identifier.getParent();
-      return MorphNode.isShorthandPropertyAssignment(parent) && parent.getNameNode() === identifier
-        ? parent.getValueSymbol()?.getDeclarations() ?? []
-        : declarationsOf(identifier);
-    });
+const propertyName = (property: ast.PropertyAssignment | ast.ShorthandPropertyAssignment): string =>
+  property.name.getText().replace(/^['"]|['"]$/gu, "");
+
+const collectSourceNodes = (source: ast.SourceFile): SourceNodes => {
+  const calls: ast.CallExpression[] = [];
+  const elements: ast.JsxOpeningLikeElement[] = [];
+  const identifiers: ast.Identifier[] = [];
+  const properties: (ast.PropertyAssignment | ast.ShorthandPropertyAssignment)[] = [];
+  const shorthands: ast.ShorthandPropertyAssignment[] = [];
+  const variables: ast.VariableDeclaration[] = [];
+  const visit = (node: ast.Node): void => {
+    if (ast.isCallExpression(node)) calls.push(node);
+    else if (ast.isJsxOpeningLikeElement(node)) elements.push(node);
+    else if (ast.isIdentifier(node)) identifiers.push(node);
+    else if (ast.isPropertyAssignment(node)) properties.push(node);
+    else if (ast.isShorthandPropertyAssignment(node)) {
+      properties.push(node);
+      shorthands.push(node);
+    } else if (ast.isVariableDeclaration(node)) variables.push(node);
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return { calls, elements, identifiers, properties, shorthands, variables };
+};
+
+const shorthandDeclarations = (
+  session: QuerySession,
+  shorthands: readonly ast.ShorthandPropertyAssignment[],
+): Map<ast.Identifier, readonly ast.Node[]> => {
+  const result = new Map<ast.Identifier, readonly ast.Node[]>();
+  if (shorthands.length === 0) return result;
+  const symbols = session.shorthands(shorthands);
+  const present = [...new Set(symbols.filter((symbol): symbol is CompilerSymbol => symbol !== undefined))];
+  if (present.length === 0) return result;
+  const groups = session.symbolDeclarations(present);
+  const values = session.valueDeclarations(present);
+  const resolved = new Map<CompilerSymbol, readonly ast.Node[]>();
+  for (const [index, symbol] of present.entries()) {
+    const nodes = groups[index]!;
+    if (!nodes.every((node): node is ast.Node => node !== undefined)) continue;
+    if (symbol.valueDeclaration && !values[index]) continue;
+    resolved.set(symbol, nodes);
+  }
+  shorthands.forEach((property, index) => {
+    const symbol = symbols[index];
+    if (symbol && ast.isIdentifier(property.name))
+      result.set(property.name, resolved.get(symbol) ?? []);
+  });
+  return result;
+};
+
+const createValueBindings = (
+  session: QuerySession,
+  source: ast.SourceFile,
+  identifiers: readonly ast.Identifier[],
+  shorthands: readonly ast.ShorthandPropertyAssignment[],
+): ValueBindings => {
+  const declarations = shorthandDeclarations(session, shorthands);
+  const shorthandNames = new Set(shorthands.map(({ name }) => name));
+  const regular = identifiers.filter((identifier) => !shorthandNames.has(identifier));
+  if (regular.length > 0) primeSymbols(session, regular);
+  for (const identifier of regular)
+    declarations.set(identifier, declarationsOf(session, identifier));
+  return { declarations, objects: new Map(), source, values: new Map() };
+};
+
+const bindingDeclarations = (bindings: ValueBindings, node: ast.Node): ast.Node[] => {
+  const result: ast.Node[] = [];
+  const visit = (current: ast.Node): void => {
+    if (ast.isIdentifier(current)) result.push(...(bindings.declarations.get(current) ?? []));
+    current.forEachChild(visit);
+  };
+  visit(node);
+  return result;
+};
 
 const addValues = (target: Set<string>, values: Iterable<string>): boolean => {
   const size = target.size;
@@ -27,19 +105,19 @@ const addValues = (target: Set<string>, values: Iterable<string>): boolean => {
 };
 
 const objectOrigins = (
-  node: MorphNode,
+  node: ast.Node,
   bindings: ValueBindings,
   calls: ReadonlyMap<number, MemberOrigins>,
 ): MemberOrigins => {
   if (
-    MorphNode.isAsExpression(node) ||
-    MorphNode.isParenthesizedExpression(node) ||
-    MorphNode.isSatisfiesExpression(node)
+    ast.isAsExpression(node) ||
+    ast.isParenthesizedExpression(node) ||
+    ast.isSatisfiesExpression(node)
   )
-    return objectOrigins(node.getExpression(), bindings, calls);
-  if (MorphNode.isCallExpression(node)) return calls.get(node.getStart()) ?? new Map();
-  if (!MorphNode.isIdentifier(node)) return new Map();
-  for (const key of bindingDeclarations(node)) {
+    return objectOrigins(node.expression, bindings, calls);
+  if (ast.isCallExpression(node)) return calls.get(node.getStart(bindings.source)) ?? new Map();
+  if (!ast.isIdentifier(node)) return new Map();
+  for (const key of bindingDeclarations(bindings, node)) {
     const found = bindings.objects.get(key);
     if (found !== undefined) return found;
   }
@@ -47,38 +125,39 @@ const objectOrigins = (
 };
 
 const valueOrigins = (
-  node: MorphNode | undefined,
+  node: ast.Node | undefined,
   bindings: ValueBindings,
   calls: ReadonlyMap<number, MemberOrigins>,
 ): Set<string> => {
   if (node === undefined) return new Set();
-  if (MorphNode.isIdentifier(node)) {
+  if (ast.isIdentifier(node)) {
     const result = new Set<string>();
-    for (const key of bindingDeclarations(node))
+    for (const key of bindingDeclarations(bindings, node))
       addValues(result, bindings.values.get(key) ?? []);
     return result;
   }
-  if (MorphNode.isPropertyAccessExpression(node)) {
+  if (ast.isPropertyAccessExpression(node)) {
     const result = new Set<string>();
     addValues(
       result,
-      objectOrigins(node.getExpression(), bindings, calls).get(node.getName()) ?? [],
+      objectOrigins(node.expression, bindings, calls).get(node.name.getText()) ?? [],
     );
     return result;
   }
   const result = new Set<string>();
-  for (const child of node.getChildren())
+  node.forEachChild((child) => {
     addValues(result, valueOrigins(child, bindings, calls));
+  });
   return result;
 };
 
 const bindObject = (
   bindings: ValueBindings,
-  node: MorphNode,
+  node: ast.Node,
   origins: MemberOrigins,
 ): boolean => {
   let changed = false;
-  for (const key of bindingDeclarations(node)) {
+  for (const key of bindingDeclarations(bindings, node)) {
     const target = bindings.objects.get(key) ?? new Map<string, Set<string>>();
     for (const [member, values] of origins) {
       const memberOrigins = target.get(member) ?? new Set<string>();
@@ -92,11 +171,11 @@ const bindObject = (
 
 const bindValue = (
   bindings: ValueBindings,
-  node: MorphNode,
+  node: ast.Node,
   origins: ReadonlySet<string>,
 ): boolean => {
   let changed = false;
-  for (const key of bindingDeclarations(node)) {
+  for (const key of bindingDeclarations(bindings, node)) {
     const target = bindings.values.get(key) ?? new Set<string>();
     changed = addValues(target, origins) || changed;
     bindings.values.set(key, target);
@@ -105,28 +184,29 @@ const bindValue = (
 };
 
 const propagateValueBindings = (
-  source: SourceFile,
+  variables: readonly ast.VariableDeclaration[],
   bindings: ValueBindings,
   calls: ReadonlyMap<number, MemberOrigins>,
 ): void => {
   for (let changed = true; changed;) {
     changed = false;
-    for (const variable of source.getDescendantsOfKind(SyntaxKind.VariableDeclaration)) {
-      const initializer = variable.getInitializer();
+    for (const variable of variables) {
+      const initializer = variable.initializer;
       if (initializer === undefined) continue;
-      const name = variable.getNameNode();
+      const name = variable.name;
       const object = objectOrigins(initializer, bindings, calls);
-      if (MorphNode.isIdentifier(name)) {
+      if (ast.isIdentifier(name)) {
         if (object.size > 0) changed = bindObject(bindings, name, object) || changed;
         const values = valueOrigins(initializer, bindings, calls);
         if (values.size > 0) changed = bindValue(bindings, name, values) || changed;
-      } else if (MorphNode.isObjectBindingPattern(name) || MorphNode.isArrayBindingPattern(name)) {
-        const array = MorphNode.isArrayBindingPattern(name);
-        name.getElements().forEach((element, index) => {
-          if (!MorphNode.isBindingElement(element)) return;
-          const target = element.getNameNode();
-          if (array && (element.getDotDotDotToken() !== undefined || !MorphNode.isIdentifier(target))) return;
-          const member = array ? String(index) : element.getPropertyNameNode()?.getText() ?? element.getName();
+      } else if (ast.isObjectBindingPattern(name) || ast.isArrayBindingPattern(name)) {
+        const array = ast.isArrayBindingPattern(name);
+        name.elements.forEach((element, index) => {
+          if (!ast.isBindingElement(element)) return;
+          const target = element.name;
+          if (!target) return;
+          if (array && (element.dotDotDotToken !== undefined || !ast.isIdentifier(target))) return;
+          const member = array ? String(index) : element.propertyName?.getText() ?? target.getText();
           const values = object.get(member);
           if (values !== undefined) changed = bindValue(bindings, target, values) || changed;
         });
@@ -136,35 +216,42 @@ const propagateValueBindings = (
 };
 
 const objectProperties = (
-  node: MorphNode,
+  node: ast.Node,
   bindings: ValueBindings,
   calls: ReadonlyMap<number, MemberOrigins>,
-  seen = new Set<MorphNode>(),
+  seen = new Set<ast.Node>(),
 ): readonly { readonly name: string; readonly origins: ReadonlySet<string> }[] => {
   if (seen.has(node)) return [];
   seen.add(node);
-  if (MorphNode.isIdentifier(node)) {
-    const initializer = declarationsOf(node).find(MorphNode.isVariableDeclaration)?.getInitializer();
+  if (ast.isIdentifier(node)) {
+    const initializer = bindings.declarations.get(node)?.find(ast.isVariableDeclaration)?.initializer;
     return initializer === undefined
       ? []
       : objectProperties(initializer, bindings, calls, seen);
   }
-  if (!MorphNode.isObjectLiteralExpression(node)) return [];
-  return node.getProperties().flatMap((property) => {
-    if (MorphNode.isSpreadAssignment(property))
-      return objectProperties(property.getExpression(), bindings, calls, seen);
-    if (MorphNode.isShorthandPropertyAssignment(property))
+  if (!ast.isObjectLiteralExpression(node)) return [];
+  return node.properties.flatMap((property) => {
+    if (ast.isSpreadAssignment(property))
+      return objectProperties(property.expression, bindings, calls, seen);
+    if (ast.isShorthandPropertyAssignment(property))
       return [{
-        name: property.getName(),
-        origins: valueOrigins(property.getNameNode(), bindings, calls),
+        name: propertyName(property),
+        origins: valueOrigins(property.name, bindings, calls),
       }];
-    if (!MorphNode.isPropertyAssignment(property)) return [];
+    if (!ast.isPropertyAssignment(property)) return [];
     return [{
-      name: property.getName().replace(/^['"]|['"]$/gu, ""),
-      origins: valueOrigins(property.getInitializer(), bindings, calls),
+      name: propertyName(property),
+      origins: valueOrigins(property.initializer, bindings, calls),
     }];
   });
 };
 
-export { objectProperties, propagateValueBindings, valueOrigins };
-export type { MemberOrigins, MutableMemberOrigins, ValueBindings };
+export {
+  collectSourceNodes,
+  createValueBindings,
+  objectProperties,
+  propagateValueBindings,
+  propertyName,
+  valueOrigins,
+};
+export type { MemberOrigins, MutableMemberOrigins, SourceNodes, ValueBindings };

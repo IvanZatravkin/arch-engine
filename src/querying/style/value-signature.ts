@@ -1,103 +1,92 @@
 /** Purpose: Describe style-value AST structure for resolved capability comparison. */
-import {
-  type Expression,
-  Node as MorphNode,
-  SyntaxKind,
-  type VariableDeclaration,
-  VariableDeclarationKind,
-} from "ts-morph";
+import * as ast from "typescript7/ast";
+import { identityKey } from "../ts7-symbols";
+import { isConst, type StyleBindings } from "./bindings";
 
-import { declarationsOf, identitiesOf, identityKey } from "../symbols";
-
-const parameterSignature = (node: MorphNode): string | undefined => {
-  const declaration = node.getSymbol()?.getDeclarations()[0];
-  const parameter = MorphNode.isParameterDeclaration(declaration)
-    ? declaration
-    : declaration?.getFirstAncestorByKind(SyntaxKind.Parameter);
-  if (parameter === undefined) return undefined;
-  const owner = parameter.getParent();
-  if (
-    !MorphNode.isArrowFunction(owner) &&
-    !MorphNode.isFunctionDeclaration(owner) &&
-    !MorphNode.isFunctionExpression(owner) &&
-    !MorphNode.isMethodDeclaration(owner)
-  )
-    return undefined;
-  return `parameter:${String(owner.getParameters().indexOf(parameter))}`;
+const parameterSignature = (node: ast.Node, lookup: StyleBindings): string | undefined => {
+  for (let declaration = lookup.declarations(node)[0]; declaration; declaration = declaration.parent) {
+    if (!ast.isParameterDeclaration(declaration)) continue;
+    const owner = declaration.parent;
+    if (ast.isArrowFunction(owner) || ast.isFunctionDeclaration(owner) ||
+      ast.isFunctionExpression(owner) || ast.isMethodDeclaration(owner))
+      return `parameter:${owner.parameters.indexOf(declaration)}`;
+    break;
+  }
+  return undefined;
 };
 
-const literalSignature = (node: MorphNode): string | undefined => {
+const literalSignature = (node: ast.Node): string | undefined => {
   if (
-    MorphNode.isStringLiteral(node) ||
-    MorphNode.isNoSubstitutionTemplateLiteral(node) ||
-    MorphNode.isNumericLiteral(node)
+    ast.isStringLiteral(node) ||
+    ast.isNoSubstitutionTemplateLiteral(node) ||
+    ast.isNumericLiteral(node)
   )
-    return `${node.getKindName()}:${JSON.stringify(node.getLiteralText())}`;
+    return `${ast.formatSyntaxKind(node.kind)}:${JSON.stringify(node.text)}`;
   if (
-    node.getKind() === SyntaxKind.TrueKeyword ||
-    node.getKind() === SyntaxKind.FalseKeyword ||
-    node.getKind() === SyntaxKind.NullKeyword
+    node.kind === ast.SyntaxKind.TrueKeyword ||
+    node.kind === ast.SyntaxKind.FalseKeyword ||
+    node.kind === ast.SyntaxKind.NullKeyword
   )
-    return node.getKindName();
+    return ast.formatSyntaxKind(node.kind);
   return undefined;
 };
 
 const immutableValueOf = (
-  node: MorphNode,
-): { readonly declaration: VariableDeclaration; readonly initializer: Expression } | undefined => {
-  const declaration = declarationsOf(node).find(MorphNode.isVariableDeclaration);
-  const initializer = declaration?.getInitializer();
+  node: ast.Node, lookup: StyleBindings,
+): { readonly declaration: ast.VariableDeclaration; readonly initializer: ast.Expression } | undefined => {
+  const declaration = lookup.declarations(node).find(ast.isVariableDeclaration);
+  const initializer = declaration?.initializer;
   return declaration !== undefined &&
     initializer !== undefined &&
-    declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const
+    isConst(declaration)
     ? { declaration, initializer }
     : undefined;
 };
 
 const signatureOf = (
-  node: MorphNode | undefined,
-  rootDirectory: string,
-  seen: Set<MorphNode>,
+  node: ast.Node | undefined,
+  lookup: StyleBindings,
+  seen: Set<ast.Node>,
 ): string => {
   if (node === undefined) return "undefined";
   if (
-    MorphNode.isParenthesizedExpression(node) ||
-    MorphNode.isAsExpression(node) ||
-    MorphNode.isSatisfiesExpression(node) ||
-    MorphNode.isNonNullExpression(node)
+    ast.isParenthesizedExpression(node) ||
+    ast.isAsExpression(node) ||
+    ast.isSatisfiesExpression(node) ||
+    ast.isNonNullExpression(node)
   )
-    return signatureOf(node.getExpression(), rootDirectory, seen);
+    return signatureOf(node.expression, lookup, seen);
   const literal = literalSignature(node);
   if (literal !== undefined) return literal;
-  if (MorphNode.isIdentifier(node)) {
-    const parameter = parameterSignature(node);
+  if (ast.isIdentifier(node)) {
+    const parameter = parameterSignature(node, lookup);
     if (parameter !== undefined) return parameter;
-    const immutable = immutableValueOf(node);
+    const immutable = immutableValueOf(node, lookup);
     if (immutable !== undefined && !seen.has(immutable.declaration)) {
       seen.add(immutable.declaration);
-      const signature = signatureOf(immutable.initializer, rootDirectory, seen);
+      const signature = signatureOf(immutable.initializer, lookup, seen);
       seen.delete(immutable.declaration);
       return signature;
     }
-  const identity = identitiesOf(node, rootDirectory).at(0);
+    const identity = lookup.identities(node).at(0);
     return identity === undefined ? "unresolved-identifier" : `symbol:${identityKey(identity)}`;
   }
-  if (MorphNode.isPropertyAccessExpression(node))
-    return `member:${signatureOf(node.getExpression(), rootDirectory, seen)}.${node.getName()}`;
-  if (MorphNode.isElementAccessExpression(node))
-    return `element:${signatureOf(node.getExpression(), rootDirectory, seen)}[${signatureOf(node.getArgumentExpression(), rootDirectory, seen)}]`;
-  if (MorphNode.isCallExpression(node))
-    return `call:${signatureOf(node.getExpression(), rootDirectory, seen)}(${node
-      .getArguments()
-      .map((argument) => signatureOf(argument, rootDirectory, seen))
+  if (ast.isPropertyAccessExpression(node))
+    return `member:${signatureOf(node.expression, lookup, seen)}.${node.name.text}`;
+  if (ast.isElementAccessExpression(node))
+    return `element:${signatureOf(node.expression, lookup, seen)}[${signatureOf(node.argumentExpression, lookup, seen)}]`;
+  if (ast.isCallExpression(node))
+    return `call:${signatureOf(node.expression, lookup, seen)}(${node
+      .arguments
+      .map((argument) => signatureOf(argument, lookup, seen))
       .join(",")})`;
-  return `${node.getKindName()}(${node
+  return `${ast.formatSyntaxKind(node.kind)}(${node
     .getChildren()
-    .map((child) => signatureOf(child, rootDirectory, seen))
+    .map((child) => signatureOf(child, lookup, seen))
     .join(",")})`;
 };
 
-const styleValueSignature = (node: MorphNode | undefined, rootDirectory: string): string =>
-  signatureOf(node, rootDirectory, new Set());
+const styleValueSignature = (node: ast.Node | undefined, lookup: StyleBindings): string =>
+  signatureOf(node, lookup, new Set());
 
 export { styleValueSignature };

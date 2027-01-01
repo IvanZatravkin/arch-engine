@@ -1,7 +1,14 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "@jest/globals";
 
-import { createMemoryStoreCache, openEngine } from "../engine";
-import { createSnapshot } from "../snapshot";
+import { clearStoreCache, createMemoryStoreCache, openEngine, typescript } from "../engine";
+import { storeCacheKey, type CachedStorePayload } from "../engine/cache";
+import { createSnapshot, diskStoreCache, SnapshotFileSystem } from "../snapshot";
+import { STORE_CACHE_VERSION } from "../snapshot/store-cache";
 
 import { yaml } from "./index";
 
@@ -39,7 +46,7 @@ describe("captured YAML paths", () => {
     const engine = fixture({ "unicode.yaml": "items: [😀, target]\r\n---\r\nignored: true\r\n" });
     const result = engine.query().files("unicode.yaml").declarations({ qualifiedName: "items.1" }).all();
     expect(result.items[0]?.location.column).toBe(13);
-    expect(result.limits).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "parse-error", provider: "yaml" })]));
+    expect(result.limits).toMatchObject([{ kind: "not-collected", provider: "yaml" }]);
   });
 
   it("keeps facts, locations and limits identical on a cache hit", () => {
@@ -76,5 +83,58 @@ describe("captured YAML paths", () => {
 
     const alpha = openEngine(snapshot, { providers: [yaml({ excludedDirectories: ["beta"] })], cache });
     expect(alpha.query().files("alpha/in.yaml").declarations({ qualifiedName: "alpha" }).one().name).toBe("alpha");
+  });
+
+  it("misses a disk cache warmed with pre-fix selection semantics for YAML and TypeScript", () => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "yaml-cache-key-"));
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "yaml-cache-root-"));
+    try {
+      const disk = diskStoreCache(cacheDir, { excludeRoots: [repoRoot] });
+      const snapshot = createSnapshot({
+        files: { "dist/a.ts": "export const a = 1;", "dist/a.yaml": "a: 1\n", "tsconfig.json": "{}" },
+        label: "excluded-cache-invalidation", source: "memory",
+      });
+      const provenance = new SnapshotFileSystem(snapshot).provenance;
+      for (const [provider, moduleFile, queryGlob] of [
+        [yaml({ excludedDirectories: ["dist"], globs: ["dist/**/*.yaml"] }), "dist/a.yaml", "dist/**/*.yaml"],
+        [typescript({ excludedDirectories: ["dist"], globs: ["dist/**/*.ts"], tsconfig: "tsconfig.json" }), "dist/a.ts", "dist/**/*.ts"],
+      ] as const) {
+        const currentConfig = JSON.parse(provider.configKey!) as Record<string, unknown>;
+        const previousConfig = { ...currentConfig };
+        delete previousConfig.selectionVersion;
+        const oldKey = createHash("sha256").update(JSON.stringify({
+          dependencyTypes: provenance.dependencyTypes,
+          fingerprint: provenance.snapshot.fingerprint,
+          providers: [JSON.stringify(previousConfig)],
+          root: provenance.snapshot.root,
+          v: STORE_CACHE_VERSION,
+        })).digest("hex");
+        const stale: CachedStorePayload = {
+          catalogs: [],
+          key: oldKey,
+          outputs: [{
+            collected: ["declaration", "module"],
+            entities: [{
+              certainty: "syntax", id: `${provider.name}:module:${moduleFile}`, kind: "module",
+              location: { column: 1, file: moduleFile, line: 1 }, name: path.posix.basename(moduleFile),
+              provider: provider.name, qualifiedName: moduleFile, subkind: "source",
+            }],
+            limits: [], provider: provider.name, relations: [], universe: [moduleFile],
+          }],
+          v: STORE_CACHE_VERSION,
+        };
+        disk.set(oldKey, stale);
+        expect(storeCacheKey(provenance, [provider])).not.toBe(oldKey);
+
+        clearStoreCache();
+        const engine = openEngine(snapshot, { cacheDirectory: cacheDir, cacheRepositoryRoot: repoRoot, providers: [provider] });
+        const result = engine.query().files(queryGlob).expect(0);
+        expect([provider.name, result.count, result.ok, result.limits]).toEqual([provider.name, 0, true, []]);
+      }
+    } finally {
+      clearStoreCache();
+      fs.rmSync(cacheDir, { force: true, recursive: true });
+      fs.rmSync(repoRoot, { force: true, recursive: true });
+    }
   });
 });

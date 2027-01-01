@@ -32,7 +32,7 @@ const withRustFixture = <T>(files: Readonly<Record<string, string>>, inspect: (c
     }
     const snapshot = new SnapshotFileSystem(captureDirectory(rootDirectory, "fixture", { capture: () => true }));
     return inspect({
-      files: snapshot, layers: [{ name: "source", root: path.join(snapshot.root, "src") }], project: undefined,
+      files: snapshot, layers: [{ name: "source", root: path.join(snapshot.root, "src") }], session: undefined,
       rootDirectory: snapshot.root,
       sourceModules: Object.keys(files).sort().map((filePath) => ({ filePath, kind: "production" })),
       sourceRoots: ["."],
@@ -135,7 +135,7 @@ describe("Rust hardening regressions", () => {
     const snap = snapshotFromFiles(files);
     const fsView = new SnapshotFileSystem(snap);
     const ctx: QueryContext = {
-      files: fsView, layers: [], project: undefined, rootDirectory: fsView.root,
+      files: fsView, layers: [], session: undefined, rootDirectory: fsView.root,
       sourceModules: Object.keys(files).filter((f) => f.endsWith(".rs")).map((filePath) => ({ filePath, kind: "production" })),
       sourceRoots: ["."],
     };
@@ -201,7 +201,7 @@ describe("Rust hardening regressions", () => {
     const ctx: QueryContext = {
       files: snap,
       layers: [],
-      project: undefined,
+      session: undefined,
       rootDirectory: snap.root,
       sourceModules: Object.keys(files).filter((f) => f.endsWith(".rs")).sort().map((filePath) => ({ filePath, kind: "production" })),
       sourceRoots: ["."],

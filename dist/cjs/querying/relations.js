@@ -3,19 +3,23 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GraphRelations = void 0;
+exports.GraphRelations = exports.isWithin = void 0;
 /** Purpose: Expose directory and module graph relations without project policy. */
 const node_path_1 = __importDefault(require("node:path"));
 const ancestorsOf = (directory) => {
+    if (directory === "" || directory === ".")
+        return [];
     const result = [];
     let parent = node_path_1.default.posix.dirname(directory);
     while (parent !== ".") {
         result.push(parent);
         parent = node_path_1.default.posix.dirname(parent);
     }
+    result.push(".");
     return result;
 };
-const isWithin = (pathName, directory) => pathName === directory || pathName.startsWith(`${directory}/`);
+const isWithin = (pathName, directory) => directory === "." || pathName === directory || pathName.startsWith(`${directory}/`);
+exports.isWithin = isWithin;
 class GraphRelations {
     directories;
     edges;
@@ -75,15 +79,17 @@ class GraphRelations {
         return this.directories.get(directory)?.childDirectories ?? [];
     }
     parent(directory) {
+        if (directory === "" || directory === ".")
+            return undefined;
         const parent = node_path_1.default.posix.dirname(directory);
-        return parent === "." || !this.directories.has(parent) ? undefined : parent;
+        return !this.directories.has(parent) ? undefined : parent;
     }
     ancestors(directory) {
         return ancestorsOf(directory).filter((candidate) => this.directories.has(candidate));
     }
     descendants(directory) {
         return [...this.directories.keys()]
-            .filter((candidate) => candidate !== directory && isWithin(candidate, directory))
+            .filter((candidate) => candidate !== directory && (0, exports.isWithin)(candidate, directory))
             .sort();
     }
     siblings(directory) {
@@ -91,15 +97,13 @@ class GraphRelations {
         return parent === undefined ? [] : this.children(parent).filter((candidate) => candidate !== directory);
     }
     commonAncestor(left, right) {
-        const leftParts = left.split("/");
-        const rightParts = right.split("/");
+        const leftParts = left === "." ? [] : left.split("/");
+        const rightParts = right === "." ? [] : right.split("/");
         const length = Math.min(leftParts.length, rightParts.length);
         let index = 0;
         while (index < length && leftParts[index] === rightParts[index])
             index += 1;
-        if (index === 0)
-            return undefined;
-        const candidate = leftParts.slice(0, index).join("/");
+        const candidate = index === 0 ? "." : leftParts.slice(0, index).join("/");
         return this.directories.has(candidate) ? candidate : undefined;
     }
     dependencies(filePath, includeTypeOnly = true) {

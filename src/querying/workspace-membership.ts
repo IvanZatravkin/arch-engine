@@ -286,15 +286,3 @@ export const workspaceMembership = (
   }
   return { ambiguous, inputErrors, members };
 };
-
-/** Package names retain all matching directories so consumers can treat ambiguity explicitly. */
-export const workspacePackages = (
-  files: SnapshotFileSystem,
-  matchGlob?: WorkspaceGlobMatcher,
-): ReadonlyMap<string, readonly string[]> => {
-  const { ambiguous, members } = workspaceMembership(files, matchGlob);
-  const packages = new Map<string, readonly string[]>();
-  for (const [name, directory] of members) packages.set(name, [directory]);
-  for (const [name, directories] of ambiguous) packages.set(name, directories);
-  return packages;
-};

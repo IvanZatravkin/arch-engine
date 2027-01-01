@@ -1,4 +1,4 @@
-import type { CompilerOptions } from "ts-morph";
+import type { RawCompilerOptions } from "typescript7/sync";
 import { type CodebaseModel, type FactQuery, type SourceModuleKind } from "../querying";
 import { SnapshotFileSystem, type CaptureOptions, type SnapshotInput } from "../snapshot";
 import type { ArchitectureFinding, ArchitectureRule } from "./index";
@@ -23,7 +23,9 @@ interface ArchitectureConfig {
     readonly dependencyTypes?: "installed";
     readonly queries: readonly FactQuery<unknown>[];
     readonly tsConfigFilePath?: string;
-    readonly compilerOptions?: CompilerOptions;
+    readonly compilerOptions?: RawCompilerOptions & {
+        readonly pathsBasePath?: string;
+    };
     readonly excludedDirectories?: readonly string[];
     readonly sourceGlobs: readonly string[];
     readonly sourceRoots: readonly string[];

@@ -1,7 +1,6 @@
-/** Purpose: Collect style definitions selected by consumer-supplied framework syntax. */
-import { type Project } from "ts-morph";
-import { type PackageExportSelector, type SymbolIdentity } from "../symbols";
-import type { StylePropertyOrigin, StyleScalar, StyleSelectorPredicate } from "./property-metadata";
+import type { QuerySession } from "../ts7-session";
+import type { PackageExportSelector, SymbolIdentity } from "../ts7-symbols";
+import { type StylePropertyOrigin, type StyleScalar, type StyleSelectorPredicate } from "./property-metadata";
 interface StyleAttributeSelector {
     readonly name: string;
     readonly helper?: PackageExportSelector;
@@ -52,7 +51,7 @@ interface StyleDefinitionFact {
     readonly unresolved: readonly string[];
     readonly unknownValues: readonly StylePropertyOrigin[];
 }
-declare const collectStyleDefinitions: (project: Project, productionFiles: ReadonlySet<string>, rootDirectory: string, config: StyleQueryConfig) => StyleDefinitionFact[];
+declare const collectStyleDefinitions: (session: QuerySession, productionFiles: ReadonlySet<string>, root: string, config: StyleQueryConfig) => StyleDefinitionFact[];
 export { collectStyleDefinitions, styleCapabilitySignature, stylePropertySignature, };
 export type { StyleAttributeSelector, StyleDefinitionFact, StylePropertyFact, StyleQueryConfig, StyleValueFacts, };
 export type { StylePropertyOrigin, StyleScalar, StyleSelectorPredicate } from "./property-metadata";

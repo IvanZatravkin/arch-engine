@@ -1,6 +1,7 @@
 /** Purpose: Expose the query engine: open a snapshot, build or load a step list, run it. */
 export { clearStoreCache, createMemoryStoreCache, storeCacheKey } from "./cache";
 export type { CachedCatalogEntries, CachedProviderPayload, CachedStorePayload, ProviderCacheDescriptor, StoreCache } from "./cache";
+export { compilerIdentity } from "./compiler-identity";
 export { QueryError } from "./errors";
 export type { QueryErrorCode } from "./errors";
 export { queryModel } from "./compat";
@@ -10,6 +11,7 @@ export { ProviderUnavailable, isProviderSource, openEngine, providerGlobs, readL
 export type { RustModuleKindRule, RustProviderOptions } from "./rust-provider";
 export type { Engine, EngineOptions, EngineProvider, EngineProviderName, Graph } from "./open";
 export type { BuiltInProviderName } from "./provider";
+export { withTypeScriptScope, type TypeScriptScope, type TypeScriptScopeOptions } from "./typescript";
 export type { ConfigureTypeScript, OpenTypeScript, ReadLimits, TypeScriptProviderOptions } from "./typescript-options";
 export { Query } from "./query";
 export type { Explanation, Expectation } from "./query";

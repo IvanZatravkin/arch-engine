@@ -1,13 +1,22 @@
 {
   "name": "arch-engine",
-  "version": "0.2.0",
+  "version": "0.2.6",
   "description": "Compiler-backed neutral facts and execution for project-owned architecture rules",
   "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/IvanZatravkin/arch-engine.git" },
+  "bugs": "https://github.com/IvanZatravkin/arch-engine/issues",
+  "homepage": "https://github.com/IvanZatravkin/arch-engine#readme",
+  "keywords": ["static-analysis", "code-query", "architecture", "typescript", "tree-sitter"],
   "type": "commonjs",
   "license": "MIT",
   "packageManager": "pnpm@11.20.0",
   "engines": { "node": ">=22.20.0" },
-  "files": ["dist", "skills", "examples", "docs/reference.md", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
+  "files": [
+    "dist/cjs/**/*.js", "dist/cjs/**/*.d.ts", "dist/esm/*.mjs",
+    "dist/cjs/rust/tree-sitter-rust.wasm", "dist/cjs/wgsl/naga_bridge.wasm",
+    "dist/cjs/tree-sitter/grammars/tree-sitter-*.wasm", "dist/cjs/tree-sitter/grammars/LICENSE.*.txt",
+    "skills", "examples", "docs/reference.md", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"
+  ],
   "bin": { "arch-engine": "dist/cjs/cli/main.js" },
   "exports": {
     "./core": { "types": "./dist/cjs/core/index.d.ts", "import": "./dist/esm/core.mjs", "require": "./dist/cjs/core/index.js" },
@@ -23,15 +32,15 @@
     "./wgsl": { "types": "./dist/cjs/wgsl/index.d.ts", "import": "./dist/esm/wgsl.mjs", "require": "./dist/cjs/wgsl/index.js" }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/esm-facades.mjs",
+    "build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/esm-facades.mjs",
     "build:naga-bridge": "node scripts/build-naga-bridge.mjs",
-    "typecheck": "tsc --noEmit && tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext test/types.mts test/types.cts",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext test/types.mts test/types.cts",
     "lint": "eslint src scripts test --max-warnings 0",
     "check:context": "node scripts/check-context.mjs",
     "test": "jest --runInBand && node --test test/package.test.mjs test/examples.test.mjs",
     "check": "pnpm check:context && pnpm build && pnpm typecheck && pnpm lint && pnpm test"
   },
-  "dependencies": { "ts-morph": "28.0.0", "web-tree-sitter": "0.27.2", "yaml": "2.9.1" },
+  "dependencies": { "typescript7": "npm:typescript@7.1.2", "web-tree-sitter": "0.27.2", "yaml": "2.9.1" },
   "peerDependencies": { "toml-eslint-parser": "1.0.3" },
   "peerDependenciesMeta": { "toml-eslint-parser": { "optional": true } },
   "devDependencies": {

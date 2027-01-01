@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { CachedStorePayload, StoreCache } from "../engine/cache";
-import { readJsonFromGzipBuffer, writeJsonToGzipFile } from "./store-cache-codec";
+import { readStoreCacheFromGzipBuffer, writeStoreCacheToGzipFile } from "./store-cache-codec";
+
+export const STORE_CACHE_VERSION = 8;
 
 let tempCounter = 0;
 
@@ -53,7 +55,12 @@ export const isJsonValue = (value: unknown, seen = new Set<object>()): boolean =
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value !== "object" || seen.has(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  if (!Array.isArray(value) && proto !== Object.prototype && proto !== null) return false;
+  if (!Array.isArray(value) && proto !== null && proto !== Object.prototype) {
+    const constructor = Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
+    if (
+      Object.getPrototypeOf(proto) !== null || typeof constructor !== "function" || constructor.name !== "Object" || constructor.prototype !== proto
+    ) return false;
+  }
   seen.add(value);
   const valid = Array.isArray(value)
     ? value.every((item) => isJsonValue(item, seen))
@@ -75,7 +82,7 @@ const isLimitScopes = (value: unknown, limitCount: number): boolean =>
     (entry[1].paths === undefined || isStringArray(entry[1].paths)));
 
 const isValidPayload = (value: unknown, expectedKey: string): value is CachedStorePayload => {
-  if (!isRecord(value) || value.v !== 6 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs)) return false;
+  if (!isRecord(value) || value.v !== STORE_CACHE_VERSION || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs)) return false;
   if (!value.outputs.every((output) => isRecord(output) && typeof output.provider === "string" &&
     Array.isArray(output.entities) && output.entities.every(isRecord) && Array.isArray(output.relations) && output.relations.every(isRecord) &&
     Array.isArray(output.limits) && output.limits.every(isRecord) && isStringArray(output.collected) && isStringArray(output.universe) &&
@@ -88,7 +95,7 @@ const isValidPayload = (value: unknown, expectedKey: string): value is CachedSto
 };
 
 /**
- * Create a synchronous on-disk `StoreCache` storing `<key>.json.gz` files inside `directory`.
+ * Create a synchronous on-disk `StoreCache` storing `<key>.v8.gz` files inside `directory`.
  * Rejects any directory inside `excludeRoots` so caches are never written into the analysed repository.
  */
 export const diskStoreCache = (
@@ -100,7 +107,7 @@ export const diskStoreCache = (
     get(key) {
       try {
         const file = path.join(resolvedDir, storeCacheFileName(key));
-        const parsed = readJsonFromGzipBuffer(fs.readFileSync(file));
+        const parsed = readStoreCacheFromGzipBuffer(fs.readFileSync(file));
         return isValidPayload(parsed, key) ? parsed : undefined;
       } catch {
         return undefined;
@@ -111,7 +118,7 @@ export const diskStoreCache = (
       const target = path.join(resolvedDir, storeCacheFileName(key));
       const temp = path.join(resolvedDir, `.${key}.${process.pid}.${tempCounter++}.tmp`);
       try {
-        writeJsonToGzipFile(temp, payload);
+        writeStoreCacheToGzipFile(temp, payload);
         fs.renameSync(temp, target);
       } catch (error) {
         try {
@@ -125,4 +132,4 @@ export const diskStoreCache = (
   };
 };
 
-export const storeCacheFileName = (key: string): string => `${key}.json.gz`;
+export const storeCacheFileName = (key: string): string => `${key}.v8.gz`;

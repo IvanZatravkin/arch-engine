@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "@jest/globals";
 
 import { isSourceFile } from "../core";
-import { languageForPath, openEngine, typescript } from "../engine";
+import { languageForPath, openEngine, typescript, type Step } from "../engine";
 import { createSnapshot, snapshotFromFiles } from "../snapshot";
 
 import { parseFlags } from "./args";
@@ -131,5 +131,100 @@ describe("CLI registry-driven provider selection", () => {
     } finally {
       rmSync(pyDir, { force: true, recursive: true });
     }
+  });
+
+  it("preserves step ordering when a provider filter follows limit", async () => {
+    const snapshot = snapshotFromFiles({
+      "src/a.go": "package main\nfunc First() {}\n",
+      "src/z.py": "def last(): return 1\n",
+    });
+    const orderedSteps: readonly Step[] = [["files"], ["limit", 1], ["provider", "python"]];
+    const fullProviders = await providersFor(snapshot, "tsconfig.json");
+    const cliProviders = await providersFor(snapshot, "tsconfig.json", orderedSteps);
+    const fullResult = openEngine(snapshot, { cache: false, providers: fullProviders }).fromJSON(orderedSteps).all();
+    const cliResult = openEngine(snapshot, { cache: false, providers: cliProviders }).fromJSON(orderedSteps).all();
+    expect(cliResult.items).toEqual(fullResult.items);
+    expect(cliResult.items).toEqual([]);
+    expect(cliResult.limits).toEqual(fullResult.limits);
+
+    const prunableSteps: readonly Step[] = [["files"], ["declarations", { name: "last" }], ["provider", "python"]];
+    const prunedProviders = await providersFor(snapshot, "tsconfig.json", prunableSteps);
+    expect(prunedProviders.map(({ name }) => name)).toEqual(["python"]);
+  });
+
+  it("keeps omitted-directory limits and CLI selection aligned for leading wildcard globs", async () => {
+    const snapshot = createSnapshot({
+      files: { "src/a.ts": "export const a = 1;", "src/a.py": "def run(): return 1\n", "tsconfig.json": "{}" },
+      label: "omitted-vendor",
+      source: "memory",
+      uncaptured: [{ kind: "directory", path: "vendor", reason: "not-selected" }],
+    });
+    const tsEngine = openEngine(snapshot, { cache: false, providers: [typescript({ tsconfig: "tsconfig.json" })] });
+    const wildcard = tsEngine.query().files("**/feature.*").expect(0);
+    expect([wildcard.count, wildcard.ok, wildcard.limits.map(({ kind, pathKind, location }) => [kind, pathKind, location?.file])])
+      .toEqual([0, false, [["uncaptured", "directory", "vendor"]]]);
+    const disjointDir = tsEngine.query().files("src/feature.*").expect(0);
+    expect([disjointDir.count, disjointDir.ok, disjointDir.limits]).toEqual([0, true, []]);
+    const unprovenExtension = tsEngine.query().files("**/feature.py").expect(0);
+    expect([unprovenExtension.count, unprovenExtension.ok,
+      unprovenExtension.limits.map(({ kind, pathKind, location }) => [kind, pathKind, location?.file])])
+      .toEqual([0, false, [["uncaptured", "directory", "vendor"]]]);
+
+    const cliWildcard = await providersFor(snapshot, "tsconfig.json", [["files", "**/feature.*"]]);
+    expect(cliWildcard.map(({ name }) => name)).toEqual(["typescript", "python"]);
+    const cliDisjoint = await providersFor(snapshot, "tsconfig.json", [["files", "src/feature.ts"]]);
+    expect(cliDisjoint.map(({ name }) => name)).toEqual(["typescript"]);
+  });
+
+  it("keeps omitted-directory limits and CLI selection conservative when glob overlap is uncertain", async () => {
+    const snapshot = createSnapshot({
+      files: { "src/a.ts": "export const a = 1;", "src/feature.test.py": "def t(): return 1\n", "tsconfig.json": "{}" },
+      label: "omitted-vendor-uncertain",
+      source: "memory",
+      uncaptured: [{ kind: "directory", path: "vendor", reason: "not-selected" }],
+    });
+    const tsEngine = openEngine(snapshot, { cache: false, providers: [typescript({ tsconfig: "tsconfig.json" })] });
+    const starExt = tsEngine.query().files("**/feature.test*").expect(0);
+    expect([starExt.count, starExt.ok, starExt.limits.map(({ kind, pathKind, location }) => [kind, pathKind, location?.file])])
+      .toEqual([0, false, [["uncaptured", "directory", "vendor"]]]);
+    const disjointDir = tsEngine.query().files("src/feature.*").expect(0);
+    expect([disjointDir.count, disjointDir.ok, disjointDir.limits]).toEqual([0, true, []]);
+    const xOnlyEngine = openEngine(snapshot, { cache: false, providers: [typescript({ globs: ["**/x.ts"], tsconfig: "tsconfig.json" })] });
+    const vendorTs = xOnlyEngine.query().files("vendor/*.ts").expect(0);
+    expect([vendorTs.count, vendorTs.ok, vendorTs.limits.map(({ kind, pathKind, location }) => [kind, pathKind, location?.file])])
+      .toEqual([0, false, [["uncaptured", "directory", "vendor"]]]);
+    const embeddedGlob = tsEngine.query().files("pre**/x.ts").expect(0);
+    expect([embeddedGlob.count, embeddedGlob.ok,
+      embeddedGlob.limits.map(({ kind, pathKind, location }) => [kind, pathKind, location?.file])])
+      .toEqual([0, false, [["uncaptured", "directory", "vendor"]]]);
+
+    const cliStarExt = await providersFor(snapshot, "tsconfig.json", [["files", "**/feature.test*"]]);
+    expect(cliStarExt.map(({ name }) => name)).toEqual(["typescript", "python"]);
+  });
+
+  it("keeps the full provider set when a provider filter follows an unprunable prefix", async () => {
+    const snapshot = snapshotFromFiles({
+      "src/a.ts": "export const a = 1;\n",
+      "src/z.yaml": "z: 1\n",
+    });
+    const steps: readonly Step[] = [["files", "**/*.ts"], ["limit", 1], ["provider", "yaml"]];
+    const fullProviders = await providersFor(snapshot, "tsconfig.json");
+    const cliProviders = await providersFor(snapshot, "tsconfig.json", steps);
+    const fullResult = openEngine(snapshot, { cache: false, providers: fullProviders }).fromJSON(steps).expect(0);
+    const cliResult = openEngine(snapshot, { cache: false, providers: cliProviders }).fromJSON(steps).expect(0);
+    expect(cliResult.count).toBe(fullResult.count);
+    expect(cliResult.count).toBe(0);
+    expect(cliResult.limits).toEqual(fullResult.limits);
+    expect(cliResult.ok).toBe(fullResult.ok);
+    expect(cliResult.ok).toBe(true);
+
+    const rustSnap = snapshotFromFiles({
+      "Cargo.toml": "[package]\nname = 'demo'\nversion = '0.1.0'\n",
+      "src/lib.rs": "pub fn f() {}\n",
+      "src/z.yaml": "z: 1\n",
+    });
+    const rustSteps: readonly Step[] = [["packages", { kind: "crate" }], ["limit", 1], ["provider", "yaml"]];
+    const rustCliProviders = await providersFor(rustSnap, "tsconfig.json", rustSteps);
+    expect(rustCliProviders.map(({ name }) => name)).toContain("yaml");
   });
 });

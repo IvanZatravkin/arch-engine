@@ -17,23 +17,50 @@ const cachedRustParser = (parser, fallbackToEmptyTree = true) => {
     const trees = new Map();
     return {
         dispose() {
-            for (const tree of trees.values())
+            for (const { tree } of trees.values())
                 tree?.delete?.();
             trees.clear();
         },
         parse(source) {
-            let tree = trees.get(source);
-            if (tree === undefined && !trees.has(source)) {
-                tree = parser.parse(source);
-                trees.set(source, tree);
+            let entry = trees.get(source);
+            if (entry === undefined) {
+                entry = { tree: parser.parse(source) };
+                trees.set(source, entry);
             }
-            if (tree === null || tree === undefined)
+            if (entry.tree === null)
                 return fallbackToEmptyTree ? { rootNode: emptyTree } : null;
-            return { rootNode: tree.rootNode };
+            return { rootNode: entry.root ??= cachedNode(entry.tree.rootNode) };
         },
     };
 };
 exports.cachedRustParser = cachedRustParser;
+class CachedRustNode {
+    node;
+    named;
+    all;
+    fields;
+    cachedItems;
+    constructor(node) {
+        this.node = node;
+    }
+    get type() { return this.node.type; }
+    get text() { return this.node.text; }
+    get hasError() { return this.node.hasError; }
+    get startPosition() { return this.node.startPosition; }
+    get endPosition() { return this.node.endPosition; }
+    get namedChildren() { return this.named ??= this.node.namedChildren.map(cachedNode); }
+    get children() { return this.all ??= this.node.children.map(cachedNode); }
+    items(read) { return this.cachedItems ??= read(); }
+    childForFieldName(name) {
+        this.fields ??= new Map();
+        if (!this.fields.has(name)) {
+            const field = this.node.childForFieldName(name);
+            this.fields.set(name, field === null ? null : cachedNode(field));
+        }
+        return this.fields.get(name);
+    }
+}
+const cachedNode = (node) => node instanceof CachedRustNode ? node : new CachedRustNode(node);
 /** Strips line and nested block comments outside string and char literals, preserving lifetimes. */
 const withoutComments = (value) => {
     const characters = value.split("");
@@ -235,11 +262,7 @@ exports.endOf = endOf;
 /** The node's start, plus its end when `ends` asks for it. */
 const spanOf = (node, ends, start = node) => ({ ...(0, exports.positionOf)(start), ...(ends ? (0, exports.endOf)(node) : {}) });
 exports.spanOf = spanOf;
-/**
- * Lists the items under `parent`, skipping comments and attributes. `test` is true when `isTestAttribute` matches
- * any outer attribute on the item or any inner attribute on the container.
- */
-const itemsOf = (parent) => {
+const readItems = (parent) => {
     const items = [];
     let inherited = false;
     let attributes = [];
@@ -264,4 +287,9 @@ const itemsOf = (parent) => {
     }
     return items;
 };
+/**
+ * Lists the items under `parent`, skipping comments and attributes. `test` is true when `isTestAttribute` matches
+ * any outer attribute on the item or any inner attribute on the container.
+ */
+const itemsOf = (parent) => parent instanceof CachedRustNode ? parent.items(() => readItems(parent)) : readItems(parent);
 exports.itemsOf = itemsOf;

@@ -20,7 +20,7 @@ const apply = (store, step, input) => {
             const modules = input === undefined ? store.ofKind("module") : (0, evaluate_relations_1.modulesOf)(store, set);
             return (0, evaluate_relations_1.ordered)(modules.filter(({ attrs, location, subkind }) => (patterns === undefined || patterns.some((pattern) => pattern.test(location.file))) &&
                 (filter.kind === undefined || subkind === filter.kind) &&
-                (filter.crate === undefined || attrs?.crate === filter.crate)));
+                (filter.crate === undefined || (Array.isArray(attrs?.crate) ? attrs.crate.includes(filter.crate) : attrs?.crate === filter.crate))));
         }
         case "repositoryFiles": {
             const pattern = step[1] === undefined ? undefined : (0, source_globs_1.globRegex)(step[1]);
@@ -185,13 +185,14 @@ const evaluate = (store, steps) => {
         }
         if (step[0] === "provider" && store.providers.includes(String(step[1]))) {
             const provider = String(step[1]);
+            const evidenceProviders = new Set(steps.slice(0, index).flatMap((prior) => prior[0] === "extensions" ? (0, limits_1.familyProviders)(prior) ?? [] : []));
             for (let limitIndex = limits.length - 1; limitIndex >= 0; limitIndex -= 1) {
                 const limit = limits[limitIndex];
-                if (limit.provider !== undefined && limit.provider !== provider)
+                if (limit.provider !== undefined && limit.provider !== provider && !evidenceProviders.has(limit.provider))
                     limits.splice(limitIndex, 1);
             }
             for (const candidate of store.providers)
-                if (candidate !== provider) {
+                if (candidate !== provider && !evidenceProviders.has(candidate)) {
                     touched.delete(candidate);
                     reverseProviders.delete(candidate);
                     const otherProviders = store.providers.filter((name) => name !== candidate);

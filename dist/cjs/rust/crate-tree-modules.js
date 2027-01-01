@@ -32,7 +32,7 @@ const collectRustModules = (files, inventory, parser, snapshot, roots, crateInpu
     const sourceModules = Object.keys(files).filter((file) => file.endsWith(".rs")).sort()
         .map((filePath) => ({ filePath, kind: "production" }));
     const context = {
-        files: snapshot, layers: [], project: undefined, rootDirectory: snapshot.root,
+        files: snapshot, layers: [], session: undefined, rootDirectory: snapshot.root,
         sourceModules, sourceRoots: [],
     };
     const targetByKey = new Map(roots.map((root) => [(0, crate_tree_cargo_1.rootKey)(root.manifest, root.file), root]));
@@ -221,7 +221,7 @@ const collectRustModules = (files, inventory, parser, snapshot, roots, crateInpu
                 return module;
             return { ...module, unmodelledChildren: new Map(module.unmodelledChildren).set(blocked.name, `unsupported-module: ${blocked.detail}`) };
         });
-        const modNodes = (0, use_tree_1.buildModNodes)(rustModules);
+        const modNodes = (0, use_tree_1.buildModNodes)(rustModules, { includeCalls: false });
         const moduleIdByNode = new Map();
         for (const [key, id] of fileModuleIds)
             moduleIdByNode.set(key, id);

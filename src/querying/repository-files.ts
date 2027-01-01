@@ -20,21 +20,29 @@ interface RepositoryFileFact {
   readonly lineCount: number;
 }
 
+const defaultExcludeDirectory = (directory: string): boolean => !isRepositoryFilePath(directory);
+
+const isExcludedDirectoryPath = (
+  directory: string,
+  excludeDirectory: (directoryPath: string) => boolean = defaultExcludeDirectory,
+  cache?: Map<string, boolean>,
+): boolean => {
+  if (directory === "" || directory === ".") return false;
+  const known = cache?.get(directory);
+  if (known !== undefined) return known;
+  const result = isExcludedDirectoryPath(path.posix.dirname(directory), excludeDirectory, cache) ||
+    excludeDirectory(directory);
+  cache?.set(directory, result);
+  return result;
+};
+
 /** Existing files in path order, skipping directories the consumer excludes. Followed symlinks appear under their link path. */
 const repositoryFiles = (
   files: SnapshotFileSystem,
-  excludeDirectory: (directoryPath: string) => boolean = (directory) => !isRepositoryFilePath(directory),
+  excludeDirectory: (directoryPath: string) => boolean = defaultExcludeDirectory,
 ): string[] => {
   const excluded = new Map<string, boolean>();
-  const isExcluded = (directory: string): boolean => {
-    if (directory === "" || directory === ".") return false;
-    const known = excluded.get(directory);
-    if (known !== undefined) return known;
-    const result = isExcluded(path.posix.dirname(directory)) || excludeDirectory(directory);
-    excluded.set(directory, result);
-    return result;
-  };
-  return files.listFiles().filter((filePath) => !isExcluded(path.posix.dirname(filePath)));
+  return files.listFiles().filter((filePath) => !isExcludedDirectoryPath(path.posix.dirname(filePath), excludeDirectory, excluded));
 };
 
 const limitedPaths = (files: SnapshotFileSystem): ReadonlySet<string> => new Set(files.provenance.limits
@@ -45,6 +53,8 @@ export const createRepositoryFileQuery = (
   config: RepositoryFileQueryConfig,
 ): FactQuery<RepositoryFileFact> => {
   if (config.id.trim().length === 0) throw new Error("Repository file query id must be non-empty.");
+  const captures = (filePath: string): boolean =>
+    !isExcludedDirectoryPath(path.posix.dirname(filePath), config.excludeDirectory) && config.include(filePath);
   return {
     // A file the capture left out for size is already in `provenance.limits`; one never selected is a configuration error.
     collect: ({ files }) => repositoryFiles(files, config.excludeDirectory)
@@ -57,7 +67,7 @@ export const createRepositoryFileQuery = (
         metrics.write(text);
         return metrics.fact;
       }),
-    captures: config.include,
+    captures,
     key: defineFactKey<RepositoryFileFact>(config.id),
   };
 };

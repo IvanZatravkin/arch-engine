@@ -1,11 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.treeSitterFactsKey = exports.normaliseTreeSitter = exports.loadTreeSitterLanguage = exports.grammarWasmPath = exports.getTreeSitterTable = exports.createTreeSitterProvider = exports.collectTreeSitterFile = exports.clearTreeSitterRuntimeCache = exports.TREE_SITTER_TABLES = exports.RUBY_TREE_SITTER_TABLE = exports.PYTHON_TREE_SITTER_TABLE = exports.GO_TREE_SITTER_TABLE = exports.treeSitterLanguageEntries = exports.languageForPath = exports.knownLanguageIds = exports.getLanguage = exports.allSourceExtensions = exports.RUST_GRAMMAR_ASSET = exports.RUBY_GRAMMAR_ASSET = exports.PYTHON_GRAMMAR_ASSET = exports.LANGUAGE_REGISTRY = exports.GO_GRAMMAR_ASSET = exports.serialiseQuery = exports.parseQuery = exports.rustParserWasmPath = exports.RUST_PARSER_ASSET = exports.wgsl = exports.yamlFactsKey = exports.YAML_PARSER_ASSET = exports.yaml = exports.relationKey = exports.Query = exports.unavailable = exports.typescript = exports.rust = exports.readLimits = exports.providerGlobs = exports.openEngine = exports.isProviderSource = exports.ProviderUnavailable = exports.engineExtension = exports.queryModel = exports.QueryError = exports.storeCacheKey = exports.createMemoryStoreCache = exports.clearStoreCache = void 0;
+exports.treeSitterFactsKey = exports.normaliseTreeSitter = exports.loadTreeSitterLanguage = exports.grammarWasmPath = exports.getTreeSitterTable = exports.createTreeSitterProvider = exports.collectTreeSitterFile = exports.clearTreeSitterRuntimeCache = exports.TREE_SITTER_TABLES = exports.RUBY_TREE_SITTER_TABLE = exports.PYTHON_TREE_SITTER_TABLE = exports.GO_TREE_SITTER_TABLE = exports.treeSitterLanguageEntries = exports.languageForPath = exports.knownLanguageIds = exports.getLanguage = exports.allSourceExtensions = exports.RUST_GRAMMAR_ASSET = exports.RUBY_GRAMMAR_ASSET = exports.PYTHON_GRAMMAR_ASSET = exports.LANGUAGE_REGISTRY = exports.GO_GRAMMAR_ASSET = exports.serialiseQuery = exports.parseQuery = exports.rustParserWasmPath = exports.RUST_PARSER_ASSET = exports.wgsl = exports.yamlFactsKey = exports.YAML_PARSER_ASSET = exports.yaml = exports.relationKey = exports.Query = exports.withTypeScriptScope = exports.unavailable = exports.typescript = exports.rust = exports.readLimits = exports.providerGlobs = exports.openEngine = exports.isProviderSource = exports.ProviderUnavailable = exports.engineExtension = exports.queryModel = exports.QueryError = exports.compilerIdentity = exports.storeCacheKey = exports.createMemoryStoreCache = exports.clearStoreCache = void 0;
 /** Purpose: Expose the query engine: open a snapshot, build or load a step list, run it. */
 var cache_1 = require("./cache");
 Object.defineProperty(exports, "clearStoreCache", { enumerable: true, get: function () { return cache_1.clearStoreCache; } });
 Object.defineProperty(exports, "createMemoryStoreCache", { enumerable: true, get: function () { return cache_1.createMemoryStoreCache; } });
 Object.defineProperty(exports, "storeCacheKey", { enumerable: true, get: function () { return cache_1.storeCacheKey; } });
+var compiler_identity_1 = require("./compiler-identity");
+Object.defineProperty(exports, "compilerIdentity", { enumerable: true, get: function () { return compiler_identity_1.compilerIdentity; } });
 var errors_1 = require("./errors");
 Object.defineProperty(exports, "QueryError", { enumerable: true, get: function () { return errors_1.QueryError; } });
 var compat_1 = require("./compat");
@@ -21,6 +23,8 @@ Object.defineProperty(exports, "readLimits", { enumerable: true, get: function (
 Object.defineProperty(exports, "rust", { enumerable: true, get: function () { return open_1.rust; } });
 Object.defineProperty(exports, "typescript", { enumerable: true, get: function () { return open_1.typescript; } });
 Object.defineProperty(exports, "unavailable", { enumerable: true, get: function () { return open_1.unavailable; } });
+var typescript_1 = require("./typescript");
+Object.defineProperty(exports, "withTypeScriptScope", { enumerable: true, get: function () { return typescript_1.withTypeScriptScope; } });
 var query_1 = require("./query");
 Object.defineProperty(exports, "Query", { enumerable: true, get: function () { return query_1.Query; } });
 var schema_1 = require("./schema");

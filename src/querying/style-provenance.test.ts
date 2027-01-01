@@ -6,6 +6,60 @@ import { withArchitectureFixture } from "../testing";
 import { createStyleQuery, styleProvenanceExtension } from "./style-query";
 
 describe("generic style provenance", () => {
+  it("follows static computed keys through the same nested properties and producers as plain keys", () => {
+    withArchitectureFixture({
+      "src/card.tsx": [
+        "import * as ui from 'ui';",
+        "const key = 'theme'; const a = b; const b = a;",
+        "const palette = { theme: { color: 'red' }, [key]: { color: 'red' } };",
+        "export const Card = ui.styled.div(palette);",
+        "export const Cycle = ui.styled.div({ [a]: 'unknown', color: b });",
+      ].join("\n"),
+    }, (context) => {
+      const [owner, cycle] = createStyleQuery({
+        factories: [{ exportName: "styled", packageName: "ui" }], id: "computed-theme",
+      }).collect(context);
+      expect(owner.properties.map(({ name }) => name)).toEqual(["theme", "color", "theme", "color"]);
+      const [, plain, , computed] = owner.properties;
+      expect(plain).toMatchObject({
+        literalValue: "red", producers: ["src/card.tsx#palette"], valueSignature: "StringLiteral:\"red\"",
+        producerTargets: [{ filePath: "src/card.tsx", line: 3, column: 7 }],
+        producerOccurrences: [{ filePath: "src/card.tsx", line: 4, column: 35 }],
+      });
+      expect(plain.declarationScope).toBe("src/card.tsx:3:26");
+      expect(plain.origin).toEqual({ filePath: "src/card.tsx", line: 3, column: 28, endLine: 3, endColumn: 40 });
+      expect(computed).toEqual({
+        ...plain, declarationScope: "src/card.tsx:3:51", origin: { ...plain.origin, column: 53, endColumn: 65 },
+      });
+      expect(owner.unknownValues).toEqual([]);
+      expect(cycle.unresolved).toEqual(["[a]: 'unknown'"]);
+      expect(cycle.unknownValues).toHaveLength(1);
+      expect(cycle.properties).toMatchObject([{ name: "color", literalValue: undefined }]);
+    });
+  });
+
+  it("carries destructured inputs through template helpers and unwraps only configured JSX calls", () => {
+    withArchitectureFixture({
+      "src/style.tsx": [
+        "import styled, { css } from 'ui';",
+        "const make = (ink: string) => ({ color: ink });",
+        "export const Card = styled.div`${({ tone: t }) => make(t)}`;",
+        "export const view = <Card css={css({ margin: -2 })} raw={{ padding: 1 }} skip={{ ignored: 2 }} />;",
+      ].join("\n"),
+      "src/view.jsx": "export const view = <div raw={{ color: 'gold' }} />;",
+    }, (context) => {
+      const helper = { exportName: "css", packageName: "ui" };
+      const facts = createStyleQuery({
+        factories: [{ exportName: "default", packageName: "ui" }], id: "template-inputs",
+        jsxAttributes: [{ name: "css", helper }, { name: "raw", helper, helperMode: "unwrap" }, { name: "skip", helper }],
+      }).collect(context);
+      expect(facts.map(({ symbol }) => symbol)).toEqual(["Card", "Card.css", "Card.raw", "div.raw"]);
+      expect(facts[0].properties).toMatchObject([{ name: "color", inputs: ["tone"], producers: ["src/style.tsx#make"] }]);
+      expect(facts.slice(1).map((fact) => fact.properties.map(({ literalValue }) => literalValue))).toEqual([[-2], [1], ["gold"]]);
+      expect(facts[3].target).toEqual([]);
+    }, { compilerOptions: { allowJs: false } });
+  });
+
   it("records exact property scope and a scalar reached through a const alias", () => {
     withArchitectureFixture({
       "src/card.tsx": [

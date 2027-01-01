@@ -4,7 +4,7 @@ import { defineFactKey, sourceTreeFactsKey, type FactQuery } from "../querying";
 import { parseFlags } from "../cli/args";
 import { openInput, INPUT_FLAGS } from "../cli/input";
 import { createSnapshot, snapshotFromFiles } from "../snapshot";
-import { withArchitectureFixture } from "../testing";
+import { withFixtureDirectory } from "../testing/fixture-directory";
 
 import { engineExtension, QueryError, openEngine, rust, typescript, unavailable, type Engine } from "./index";
 import { captureFixture, loadParser, openFixture } from "./navigation.fixture";
@@ -222,7 +222,7 @@ describe("the typed query provider", () => {
   });
 
   it("supports JavaScript-only directories with an allowJs tsconfig", async () => {
-    await withArchitectureFixture({
+    await withFixtureDirectory({
       "src/main.js": "export function main() { return 1; }",
       "tsconfig.json": JSON.stringify({ compilerOptions: { allowJs: true, checkJs: true, module: "CommonJS", moduleResolution: "Node", target: "ES2022" }, include: ["src/**/*.js"] }),
     }, async ({ rootDirectory }) => {
@@ -232,7 +232,7 @@ describe("the typed query provider", () => {
   });
 
   it("queries WGSL function declarations through the typed engine", async () => {
-    await withArchitectureFixture({ "shaders/clean.wgsl": "fn clean() {}" }, async ({ rootDirectory }) => {
+    await withFixtureDirectory({ "shaders/clean.wgsl": "fn clean() {}" }, async ({ rootDirectory }) => {
       const { engine, snapshot } = await openInput(parseFlags(["--dir", rootDirectory], INPUT_FLAGS, []));
       expect(snapshot.files["shaders/clean.wgsl"]).toBe("fn clean() {}");
       const declarations = engine.query().files("shaders/clean.wgsl").declarations({ kind: "function" });

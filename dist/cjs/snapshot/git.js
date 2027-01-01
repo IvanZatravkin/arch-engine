@@ -64,6 +64,7 @@ const captureGit = (repository, revision, options = {}) => {
     const uncaptured = [];
     const excluded = new Set();
     const regular = new Map();
+    const candidates = [];
     const symlinks = [];
     for (const entry of entries) {
         const directory = (0, capture_1.excludedDirectory)(entry.path);
@@ -76,28 +77,39 @@ const captureGit = (repository, revision, options = {}) => {
             uncaptured.push({ kind: "directory", path: entry.path, reason: "nested-repository" });
         else if (entry.type !== "blob")
             uncaptured.push({ kind: "directory", path: entry.path, reason: "not-selected" });
-        else if (entry.mode === "120000")
-            symlinks.push(entry);
-        else
+        else if (entry.mode === "120000") {
+            const tier = (0, capture_1.captureTier)(entry.path, options);
+            if (tier === 3)
+                uncaptured.push({ kind: "symlink", path: entry.path, reason: "not-selected" });
+            else
+                symlinks.push({ entry, tier });
+        }
+        else {
             regular.set(entry.path, entry);
+            const tier = (0, capture_1.captureTier)(entry.path, options);
+            if (tier === 3)
+                uncaptured.push({ kind: "file", path: entry.path, reason: "not-selected", size: entry.size });
+            else
+                candidates.push({ ...entry, tier });
+        }
     }
     const links = Object.create(null);
-    const linkTexts = readBlobs(repository, symlinks);
-    const followed = [];
-    for (const entry of symlinks) {
-        const target = node_path_1.default.posix.join(node_path_1.default.posix.dirname(entry.path), linkTexts.get(entry.path) ?? "");
-        if (target === ".." || target.startsWith("../") || node_path_1.default.posix.isAbsolute(linkTexts.get(entry.path) ?? "") || !regular.has(target)) {
+    const linkTexts = readBlobs(repository, symlinks.map(({ entry }) => entry));
+    for (const { entry, tier } of symlinks) {
+        const linkTarget = linkTexts.get(entry.path) ?? "";
+        const target = node_path_1.default.posix.join(node_path_1.default.posix.dirname(entry.path), linkTarget);
+        if (target === ".." || target.startsWith("../") || node_path_1.default.posix.isAbsolute(linkTarget) || !regular.has(target)) {
             if (options.strict)
                 throw new Error(`Snapshot limit (symlink-not-followed): ${entry.path}`);
             uncaptured.push({ kind: "symlink", path: entry.path, reason: "symlink-not-followed" });
         }
         else {
             links[entry.path] = target;
-            followed.push({ ...regular.get(target), path: entry.path });
+            candidates.push({ ...regular.get(target), path: entry.path, tier });
         }
     }
-    const candidates = [...regular.values(), ...followed].sort((left, right) => left.path.localeCompare(right.path));
-    const plan = (0, capture_1.planCapture)(candidates.map(({ path: entry, size }) => ({ path: entry, size })), options);
+    candidates.sort((left, right) => left.path.localeCompare(right.path));
+    const plan = (0, capture_1.planCapture)(candidates.map(({ path: entry, size, tier }) => ({ path: entry, size, tier })), options);
     for (const entry of plan.skipped)
         uncaptured.push(entry);
     const selected = candidates.filter(({ path: entry }) => plan.read.has(entry));

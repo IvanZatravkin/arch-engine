@@ -45,7 +45,7 @@ const resolve = (input: TreeSitterScopeResolverInput) => {
 };
 
 export const pythonScopeResolver: TreeSitterScopeResolver = {
-  version: "python-scope-v1",
+  version: "python-scope-v2",
   collectedFamilies: ["imports", "relation:calls"],
   extract(rootNode, file) {
     const scopesAndCalls = extractPythonScopesAndCalls(rootNode, file);

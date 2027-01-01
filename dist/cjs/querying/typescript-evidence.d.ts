@@ -1,8 +1,9 @@
 /** Purpose: Canonical TypeScript review evidence and per-collection identity contracts. */
-import type { Project } from "ts-morph";
+import type { Node, SourceFile } from "typescript7/ast";
 import type { SourceTreeFacts } from "./source-tree-facts";
-export type Source = ReturnType<Project["getSourceFiles"]>[number]["compilerNode"];
-export type CompilerNode = Parameters<ReturnType<Project["getTypeChecker"]>["compilerObject"]["getTypeAtLocation"]>[0];
+import type { QuerySession } from "./ts7-session";
+export type Source = SourceFile;
+export type CompilerNode = Node;
 export interface Span {
     readonly file: string;
     readonly line: number;
@@ -61,6 +62,9 @@ export interface SymbolObservation {
     readonly text: string;
     readonly fingerprint: string;
     readonly target?: DeclRef;
+    readonly candidates?: readonly Span[];
+    readonly selectedSignature?: Span;
+    readonly reason?: string;
     readonly externalPackage?: string;
     readonly requireIsShadowed?: true;
     readonly route?: {
@@ -78,6 +82,8 @@ export interface TypeScriptEvidence {
         readonly exports: readonly {
             readonly name: string;
             readonly target?: DeclRef;
+            readonly location?: Span;
+            readonly typeOnly?: boolean;
             readonly signature: string | null;
             readonly signatureEvidence?: DeclarationEvidence["signatureEvidence"][number];
         }[];
@@ -102,8 +108,7 @@ export interface ReviewSourceTree extends SourceTreeFacts {
 }
 /** Per-collection TypeScript identities. Compiler objects stay out of serialized facts. */
 export interface TypeScriptCollection {
-    /** The ts-morph compiler API used to construct this collection's Project. */
-    readonly compiler: typeof import("ts-morph").ts;
+    readonly session: QuerySession;
     readonly tree: ReviewSourceTree;
     readonly declarationAt: (node: unknown) => DeclRef | undefined;
     readonly relative: (compilerPath: string) => string | undefined;

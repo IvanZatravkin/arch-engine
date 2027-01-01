@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import v8 from "node:v8";
 import zlib from "node:zlib";
 
 import ts from "typescript";
@@ -15,11 +16,13 @@ import { collectArchitectureFacts, isSourceFile } from "arch-engine/core";
 import * as engineEsm from "arch-engine/engine";
 import * as compatEsm from "arch-engine/compat";
 import * as gateEsm from "arch-engine/gate";
+import * as queryingEsm from "arch-engine/querying";
 import * as rulesEsm from "arch-engine/rules";
 import * as wgslEsm from "arch-engine/wgsl";
 import {
   createPackageSurfaceQuery, createRepositoryTreeQuery, createValueFlowQuery, declaredPackageNames, packageSurfaceExtension,
-  packageSurfaceFactsKey, requireQueryProject, styleProvenanceExtension, resolveConsumerTarget, sourceTreeFactsKey, sourceTreeQuery,
+  packageSurfaceFactsKey, printNode, queryingContractVersion, requireQuerySession,
+  styleProvenanceExtension, resolveConsumerTarget, sourceTreeFactsKey, sourceTreeQuery,
 } from "arch-engine/querying";
 import { createRustSourceTreeQuery, createRustSyntaxQuery, RUST_PARSER_ASSET, rustParserWasmPath, rustSyntaxFactsKey } from "arch-engine/rust";
 import { SnapshotFileSystem, captureDirectory, snapshotFromFiles } from "arch-engine/snapshot";
@@ -95,6 +98,75 @@ test("mixed module formats share query identity and collect real typed alias/Com
   });
 });
 
+test("typed extensions use the same v2 session from CommonJS and ESM", () => {
+  assert.equal(queryingContractVersion, 2);
+  assert.equal(common.queryingContractVersion, queryingContractVersion);
+  assert.equal(common.requireQuerySession, requireQuerySession);
+  assert.equal(common.printNode, printNode);
+  assert.equal(engineEsm.withTypeScriptScope, engineCommon.withTypeScriptScope);
+  for (const api of [common, queryingEsm]) {
+    for (const key of ["requireQueryProject", "legacyQueryContext", "legacyTypeScriptCollection",
+      "loadQueryProject", "registerQuerySources", "snapshotFileSystemHost"]) {
+      assert.equal(key in api, false, key);
+    }
+  }
+  const identity = engineEsm.compilerIdentity();
+  assert.match(identity, /^typescript\/7\.1\.2:/u);
+  assert.doesNotMatch(identity, /ts-morph|typescript\/6\./u);
+  let printSavedNode;
+  const key = common.defineFactKey("native-extension");
+  const snapshot = snapshotFromFiles({
+    "tsconfig.json": "{}",
+    "src/value.ts": "export const value = 1;",
+    "src/main.ts": "import { value } from './value'; export const result = value;",
+  });
+  const engine = engineCommon.openEngine(snapshot, {
+    providers: [engineEsm.typescript({ mode: "review", extensions: [{
+      key,
+      collect(context) {
+        const session = requireQuerySession(context);
+        assert.equal(context.typescript.session, session);
+        assert.equal("project" in context, false);
+        assert.equal("compiler" in context.typescript, false);
+        const source = session.sourceFor("src/main.ts");
+        assert.equal(context.typescript.sourceFor(source.fileName), source);
+        const statement = source.statements[0];
+        assert.ok(session.ast.isImportDeclaration(statement));
+        assert.match(common.printNode(session, statement), /import \{ value \} from ['"]\.\/value['"]/u);
+        printSavedNode = (owner = session) => printNode(owner, statement);
+        const [module] = session.moduleSymbols([session.sourceFor("src/value.ts")]);
+        const [exports] = session.exportsOfModules([module]);
+        assert.deepEqual(exports.map((symbol) => symbol.name), ["value"]);
+        const [[declaration]] = session.symbolDeclarations(exports);
+        assert.equal(session.positionOf(declaration).file, "src/value.ts");
+        const request = { session, files: context.files, consumer: "src/main.ts", specifier: statement.moduleSpecifier };
+        assert.throws(() => resolveConsumerTarget({ ...request, consumer: "src/value.ts" }), /does not belong/u);
+        assert.throws(() => common.resolveConsumerTarget({
+          ...request, files: new SnapshotFileSystem(context.files.snapshot),
+        }), /session's snapshot/u);
+        const target = session.resolutionOf(statement.moduleSpecifier);
+        return [{ state: target.state, file: target.file }];
+      },
+    }] })],
+  });
+  assert.deepEqual(engine.facts(key), [{ state: "internal", file: "src/value.ts" }]);
+  assert.throws(printSavedNode, /session is closed/u);
+  engineEsm.withTypeScriptScope(new SnapshotFileSystem(snapshot), {}, ({ query }) => {
+    const session = query();
+    assert.equal(session, query());
+    assert.throws(() => printSavedNode(session), /different query session/u);
+  });
+});
+
+function importLiterals(session, file) {
+  const source = session.sourceFor(file);
+  assert.ok(source, file);
+  return source.statements.filter(session.ast.isImportDeclaration).map(({ moduleSpecifier }) => {
+    assert.ok(session.ast.isStringLiteralLikeNode(moduleSpecifier));
+    return moduleSpecifier;
+  });
+}
+
 test("public target helpers recover resources independently of module edges and query order", () => {
   withArchitectureFixture({
     "src/main.ts": "import './a.frag?raw#part'; import '@/b.vert'; import './c.glsl#part'; import './value';",
@@ -102,18 +174,12 @@ test("public target helpers recover resources independently of module edges and 
     "src/value.ts": "export const value = 1;",
   }, ({ rootDirectory }) => {
     const targets = { key: { id: "literal-targets" }, collect(context) {
-      const project = requireQueryProject(context);
-      const declaredPackages = declaredPackageNames(context.files);
-      return context.sourceModules.flatMap(({ filePath }) => {
-        const source = project.getSourceFileOrThrow(path.join(context.rootDirectory, filePath));
-        return source.getImportDeclarations().map((declaration) => ({
-          specifier: declaration.getModuleSpecifierValue(),
-          target: resolveConsumerTarget({
-            compilerOptions: project.getCompilerOptions(), consumer: filePath, declaredPackages, files: context.files,
-            importer: source.compilerNode, specifier: declaration.getModuleSpecifier().compilerNode,
-          }),
-        }));
-      });
+      const session = requireQuerySession(context);
+      return context.sourceModules.flatMap(({ filePath: consumer }) =>
+        importLiterals(session, consumer).map((specifier) => ({
+          specifier: specifier.text,
+          target: resolveConsumerTarget({ session, consumer, files: context.files, specifier }),
+        })));
     } };
     const config = {
       layers: [], moduleKind: () => "production", rules: [() => []],
@@ -141,31 +207,26 @@ test("public target helpers recover resources independently of module edges and 
 });
 
 test("public resolution preserves manifest classification, unresolved externals and fatal inputs", () => {
-  withArchitectureFixture({
+  const files = {
     "package.json": JSON.stringify({ dependencies: { dep: "*" }, devDependencies: { "@scope/dev": "*" },
       peerDependencies: { peer: "*" }, optionalDependencies: { optional: "*" } }),
     "src/main.ts": ["./missing.frag", "@/missing.vert", "#missing", "node:fs", "dep/subpath",
       "@scope/dev/subpath", "peer", "optional", "undeclared"].map((name) => `import '${name}';`).join("\n"),
-  }, (context) => {
+  };
+  function resolver(context) {
+    const session = common.requireQuerySession(context);
+    const consumer = "src/main.ts";
+    const literals = new Map(importLiterals(session, consumer).map((node) => [node.text, node]));
+    return (name) => common.resolveConsumerTarget({ session, consumer, files: context.files, specifier: literals.get(name) });
+  }
+  withArchitectureFixture(files, (context) => {
     const declaredPackages = common.declaredPackageNames(context.files);
     assert.deepEqual([...declaredPackages].sort(), ["@scope/dev", "dep", "optional", "peer"]);
-    const source = context.project.getSourceFileOrThrow(path.join(context.rootDirectory, "src/main.ts"));
-    const literals = new Map(source.getImportDeclarations().map((node) =>
-      [node.getModuleSpecifierValue(), node.getModuleSpecifier().compilerNode]));
-    const compilerOptions = context.project.getCompilerOptions();
-    const resolve = (name, options = compilerOptions) => common.resolveConsumerTarget({
-      compilerOptions: options, consumer: "src/main.ts", declaredPackages, files: context.files,
-      importer: source.compilerNode, specifier: literals.get(name),
-    });
+    const resolve = resolver(context);
     for (const name of ["./missing.frag", "@/missing.vert", "#missing"]) {
       assert.throws(() => resolve(name), (error) => error.message.includes(`internal import '${name}'`));
     }
     assert.throws(() => resolve(undefined), /unresolved non-literal/);
-    const catchAll = { ...compilerOptions, paths: { "*": ["missing/*"] } };
-    for (const name of ["node:fs", "dep/subpath", "@scope/dev/subpath", "peer", "optional"]) {
-      assert.equal(resolve(name, catchAll), undefined);
-    }
-    assert.throws(() => resolve("undeclared", catchAll), /internal import 'undeclared'/);
     assert.equal(resolve("undeclared"), undefined);
     const manifest = path.join(context.rootDirectory, "package.json");
     fs.writeFileSync(manifest, "{");
@@ -173,6 +234,13 @@ test("public resolution preserves manifest classification, unresolved externals 
     fs.unlinkSync(manifest);
     assert.deepEqual([...declaredPackageNames(new SnapshotFileSystem(captureDirectory(context.rootDirectory, "absent")))], []);
   });
+  withArchitectureFixture(files, (context) => {
+    const resolve = resolver(context);
+    for (const name of ["node:fs", "dep/subpath", "@scope/dev/subpath", "peer", "optional"]) {
+      assert.equal(resolve(name), undefined);
+    }
+    assert.throws(() => resolve("undeclared"), /internal import 'undeclared'/);
+  }, { compilerOptions: { paths: { "*": ["missing/*"] } } });
 });
 
 test("nested tsconfig path-mapped TypeScript and resource facts are identical inside and outside the root", () => {
@@ -183,12 +251,10 @@ test("nested tsconfig path-mapped TypeScript and resource facts are identical in
     "assets/shader.vert": "void main() {}",
   }, ({ rootDirectory }) => {
     const resources = { key: { id: "resources" }, collect(context) {
-      const project = requireQueryProject(context);
-      const source = project.getSourceFileOrThrow(path.join(rootDirectory, "src/main.ts"));
-      return [resolveConsumerTarget({
-        compilerOptions: project.getCompilerOptions(), consumer: "src/main.ts", declaredPackages: declaredPackageNames(context.files),
-        files: context.files, rootDirectory, importer: source.compilerNode, specifier: source.getImportDeclarations()[1].getModuleSpecifier().compilerNode,
-      })];
+      const session = requireQuerySession(context);
+      const consumer = "src/main.ts";
+      const [, specifier] = importLiterals(session, consumer);
+      return [resolveConsumerTarget({ session, consumer, files: context.files, specifier })];
     } };
     const collect = () => collectArchitectureFacts(rootDirectory, {
       layers: [], moduleKind: () => "production", rules: [() => []],
@@ -236,9 +302,9 @@ test("unresolved imports are recorded by default, retain resolved graph edges an
     assert.throws(() => collectArchitectureFacts(rootDirectory, { ...config, compat: { strict: true } }), /internal import '\.\/missing'/);
     const model = collectArchitectureFacts(rootDirectory, config);
     assert.deepEqual(model.facts.read(sourceTreeFactsKey)[0].unresolvedImports, [
-      { filePath: "src/main.ts", kind: "import", line: 1, specifier: "./missing" },
-      { filePath: "src/main.ts", kind: "re-export", line: 2, specifier: "@/missing" },
-      { filePath: "src/main.ts", kind: "dynamic-import", line: 3, specifier: "`./${name}`" },
+      { filePath: "src/main.ts", kind: "import", line: 1, specifier: "./missing", typeOnly: false },
+      { filePath: "src/main.ts", kind: "re-export", line: 2, specifier: "@/missing", typeOnly: false },
+      { filePath: "src/main.ts", kind: "dynamic-import", line: 3, specifier: "`./${name}`", typeOnly: false },
     ]);
     assert.deepEqual(model.moduleEdges.toArray().map(({ target }) => target), ["src/value.ts"]);
     assert.throws(() => collectArchitectureFacts(rootDirectory, { ...config, tsConfigFilePath: "missing.json" }), /missing\.json/);
@@ -275,7 +341,9 @@ test("CommonJS scope preserves ESM failures and exposes CJS edges only when sele
   // The non-literal require shape in a downstream shared-entries module is outside the retained ESM scope.
   withArchitectureFixture({ "src/entries.ts": "export const entries = (specifier: string) => Object.keys(require(specifier));" }, ({ rootDirectory }) => {
     assert.throws(() => collectArchitectureFacts(rootDirectory, { ...config, compat: { strict: true } }), /unresolved non-literal/);
-    assert.deepEqual(collectArchitectureFacts(rootDirectory, config).facts.read(sourceTreeFactsKey)[0].unresolvedImports.map(({ kind, specifier }) => [kind, specifier]), [["require", "specifier"]]);
+    assert.deepEqual(collectArchitectureFacts(rootDirectory, config).facts.read(sourceTreeFactsKey)[0].unresolvedImports, [
+      { filePath: "src/entries.ts", kind: "require", line: 1, specifier: "specifier", typeOnly: false },
+    ]);
     assert.equal(collectArchitectureFacts(rootDirectory, { ...config, collectCommonJs: false }).files.length, 1);
   });
   withArchitectureFixture({ "src/entries.ts": "export const entries = (specifier: string) => import(specifier);" }, ({ rootDirectory }) => {
@@ -666,7 +734,7 @@ test("value flow preserves tuple positions and binding scope through aliases and
     assert.deepEqual(model.facts.read(flow.key).map(({ call, member, consumptions }) => [
       call.line, member, consumptions.map(({ name, kind, line }) => [name, kind, line]),
     ]), [
-      [3, "0", [["key", "jsx-attribute", 8], ["alias", "jsx-attribute", 8]]],
+      [3, "0", [["alias", "object-property", 7], ["key", "jsx-attribute", 8], ["alias", "jsx-attribute", 8]]],
       [3, "1", [["onClick", "jsx-attribute", 8]]],
       [6, "0", []],
       [6, "1", [["inner", "object-property", 6]]],
@@ -828,7 +896,7 @@ test("the engine shares one implementation across import and require, and arch-e
     assert.equal(cached1.status, 0, cached1.stderr);
     assert.equal(cached2.status, 0, cached2.stderr);
     assert.equal(cached1.stdout, cached2.stdout);
-    assert.ok(fs.readdirSync(cacheDir).some((name) => name.endsWith(".json.gz")));
+    assert.ok(fs.readdirSync(cacheDir).some((name) => name.endsWith(".v8.gz")));
     assert.equal(query("--cache-dir", path.join(fixture, ".cache"), "--one", JSON.stringify([["files", "src/audio/**"]])).status, 2);
   } finally {
     fs.rmSync(cacheDir, { force: true, recursive: true });
@@ -934,38 +1002,129 @@ test("query CLI runs under Node --permission with external fixture reads blocked
     "src/bus/types.ts": fs.readFileSync(path.join(rev1, "src/bus/types.ts"), "utf8"),
     "src/pipeline/frame.ts": fs.readFileSync(path.join(rev1, "src/pipeline/frame.ts"), "utf8"),
   };
-  const script = [
-    "const fs = require(\"node:fs\");",
-    "const { openEngine, typescript } = require(process.env.U4B_ENGINE);",
-    "const { snapshotFromFiles } = require(process.env.U4B_SNAPSHOT);",
-    "const snap = snapshotFromFiles(JSON.parse(process.env.U4B_FILES));",
-    "const eng = openEngine(snap, { cache: false, providers: [typescript({ tsconfig: \"tsconfig.json\" })] });",
-    "const hit = eng.fromJSON([[\"files\", \"src/pipeline/**\"], [\"declarations\", { kind: \"function\", name: \"processFrame\" }], [\"sites\", { kind: \"call\", target: { name: \"dispatchBatch\" } }]]).one();",
-    "let blocked = false;",
-    "try { fs.readFileSync(process.env.U4B_BLOCKED_FILE, \"utf8\"); } catch (err) { blocked = err && err.code === \"ERR_ACCESS_DENIED\"; }",
-    "process.stdout.write(JSON.stringify({ file: hit.location.file, blocked }));",
-  ].join("\n");
-  const sandboxed = spawnSync(
+  const pinnedPackage = (owner, specifier, name) => {
+    const file = createRequire(owner).resolve(specifier + "/package.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(manifest.name, name);
+    assert.equal(manifest.version, "7.1.2");
+    return file;
+  };
+  const client = pinnedPackage(require.resolve("arch-engine/engine"), "typescript7", "typescript");
+  const name = "@typescript/typescript-" + process.platform + "-" + process.arch;
+  const native = pinnedPackage(client, name, name);
+  const executable = path.join(path.dirname(native), "lib", process.platform === "win32" ? "tsc.exe" : "tsc");
+  assert.ok(fs.statSync(executable).isFile());
+  assert.ok(fs.realpathSync(executable).startsWith(fs.realpathSync(nodeModulesDir) + path.sep));
+
+  // Run in a fresh process per permission set. Install the guard before loading the engine.
+  function sandbox(allowCompiler) {
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const cp = require("node:child_process");
+    const forward = cp.spawn;
+    const spawnChild = cp.ChildProcess.prototype.spawn;
+    let attempts = 0;
+    let child;
+    let denied;
+    function unexpected() {
+      attempts++;
+      assert.fail("Unexpected child process API");
+    }
+    for (const key of ["exec", "execFile", "execFileSync", "execSync", "fork", "spawnSync"]) cp[key] = unexpected;
+    cp.ChildProcess.prototype.spawn = unexpected;
+    cp.spawn = (...invocation) => {
+      assert.equal(++attempts, 1, "Unexpected second compiler launch");
+      const args = [
+        "--api", "--cwd", process.env.U4B_ROOT, "--useCaseSensitiveFileNames=true",
+        "--callbacks=realpath:identity,stat:fakeStat,writeFile:error,removeFile:error,readFile,fileExists,directoryExists,getAccessibleEntries",
+      ];
+      let options = { stdio: ["pipe", "pipe", "inherit"] };
+      if (process.platform === "win32") {
+        const pipe = invocation[1]?.[6];
+        const prefix = "\\\\.\\pipe\\typescript-sync-" + process.pid + "-";
+        assert.ok(typeof pipe === "string" && pipe.startsWith(prefix));
+        assert.match(pipe.slice(prefix.length), /^[0-9a-f]{32}$/u);
+        args.push("--pipe", pipe);
+        options = { stdio: ["ignore", "ignore", "inherit"], windowsHide: true };
+      }
+      const expected = [process.env.U4B_COMPILER, args, options];
+      assert.deepEqual(invocation, expected, "Unexpected compiler invocation");
+      try {
+        cp.ChildProcess.prototype.spawn = spawnChild;
+        child = forward(...expected);
+        return child;
+      } catch (error) {
+        denied = error;
+        throw error;
+      } finally {
+        cp.ChildProcess.prototype.spawn = unexpected;
+      }
+    };
+    require("node:module").syncBuiltinESMExports();
+    const { openEngine, QueryError, typescript } = require(process.env.U4B_ENGINE);
+    const { snapshotFromFiles } = require(process.env.U4B_SNAPSHOT);
+    const snap = snapshotFromFiles(JSON.parse(process.env.U4B_FILES));
+    const eng = openEngine(snap, { cache: false, providers: [typescript({ tsconfig: "tsconfig.json" })] });
+    const query = eng.fromJSON([
+      ["files", "src/pipeline/**"], ["declarations", { kind: "function", name: "processFrame" }],
+      ["sites", { kind: "call", target: { name: "dispatchBatch" } }],
+    ]);
+    let blocked = false;
+    try {
+      fs.readFileSync(process.env.U4B_BLOCKED_FILE, "utf8");
+    } catch (error) {
+      blocked = error.code === "ERR_ACCESS_DENIED";
+    }
+    assert.equal(blocked, true);
+    if (!allowCompiler) {
+      assert.equal(denied?.code, "ERR_ACCESS_DENIED");
+      assert.equal(child, undefined);
+      assert.deepEqual(query.all().items, []);
+      assert.throws(() => query.one(), (error) => {
+        assert.ok(error instanceof QueryError);
+        assert.equal(error.code, "not-collected");
+        assert.deepEqual(error.places, []);
+        assert.ok(error.message.includes(denied.message));
+        assert.ok(error.limits.some(({ kind, provider, detail }) =>
+          kind === "parse-error" && provider === "typescript" && detail === denied.message));
+        return true;
+      });
+      assert.equal(attempts, 1);
+      return;
+    }
+    const hit = query.one();
+    assert.equal(attempts, 1);
+    assert.ok(child);
+    process.stdout.write(JSON.stringify({ file: hit.location.file, blocked }));
+  }
+  const run = (allowCompiler) => spawnSync(
     process.execPath,
     [
       "--permission",
+      ...(allowCompiler ? ["--allow-child-process"] : []),
       `--allow-fs-read=${distDir}`,
       `--allow-fs-read=${nodeModulesDir}`,
       `--allow-fs-read=${packageJson}`,
       "-e",
-      script,
+      "(" + sandbox.toString() + ")(" + allowCompiler + ");",
     ],
     {
       encoding: "utf8",
       env: {
         ...process.env,
         U4B_BLOCKED_FILE: path.join(rev1, "src/pipeline/frame.ts"),
+        U4B_COMPILER: executable,
         U4B_ENGINE: path.resolve("dist/cjs/engine/index.js"),
         U4B_FILES: JSON.stringify(files),
+        U4B_ROOT: require("arch-engine/snapshot").VIRTUAL_ROOT,
         U4B_SNAPSHOT: path.resolve("dist/cjs/snapshot/snapshot.js"),
       },
     },
   );
+  const denied = run(false);
+  assert.equal(denied.status, 0, denied.stderr);
+  assert.equal(denied.stdout, "");
+  const sandboxed = run(true);
   assert.equal(sandboxed.status, 0, sandboxed.stderr);
   assert.deepEqual(JSON.parse(sandboxed.stdout), { blocked: true, file: "src/pipeline/frame.ts" });
 });
@@ -996,8 +1155,8 @@ test("arch-engine query skips TypeScript initialization for Rust-only queries wh
     const run = (cacheSub, steps) => {
       const subDir = path.join(cacheDir, cacheSub);
       const res = spawnSync(process.execPath, [cli, "query", "--dir", mixedDir, "--cache-dir", subDir, JSON.stringify(steps)], { encoding: "utf8" });
-      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".json.gz"));
-      const payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))).toString("utf8"));
+      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".v8.gz"));
+      const payload = v8.deserialize(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))));
       return { payload, res };
     };
 
@@ -1051,8 +1210,8 @@ test("arch-engine query handles Cargo.toml without .rs files and mixed multi-glo
     const runMulti = (cacheSub, globs) => {
       const subDir = path.join(cacheDir, cacheSub);
       const res = spawnSync(process.execPath, [cli, "query", "--dir", uncapturedDirRepo, "--cache-dir", subDir, JSON.stringify([["files", globs]])], { encoding: "utf8" });
-      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".json.gz"));
-      const payload = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))).toString("utf8"));
+      const gzFiles = fs.readdirSync(subDir).filter((name) => name.endsWith(".v8.gz"));
+      const payload = v8.deserialize(zlib.gunzipSync(fs.readFileSync(path.join(subDir, gzFiles[0]))));
       return { payload, res };
     };
 

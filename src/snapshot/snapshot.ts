@@ -1,5 +1,6 @@
 /** Purpose: Define the captured input every provider reads: one revision's text plus an inventory of what was not captured. */
 import { createHash } from "node:crypto";
+import { LANGUAGE_REGISTRY } from "../languages";
 import type { CpuProfileCapture } from "./cpu-profile";
 import type { GitHistoryCapture } from "./git-history";
 
@@ -82,11 +83,18 @@ export type SnapshotIdentity = Pick<Snapshot, "fingerprint" | "label" | "revisio
 
 export const VIRTUAL_ROOT = "/__snapshot__";
 
+const escapeExtension = (extension: string): string => extension.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const COLLECTED_SOURCE_EXTENSIONS = LANGUAGE_REGISTRY
+  .filter(({ collector }) => collector !== "none")
+  .flatMap(({ extensions }) => extensions.map((extension) => extension.slice(1)));
+const SOURCE_PATH = new RegExp(`\\.(?:${COLLECTED_SOURCE_EXTENSIONS.map(escapeExtension).join("|")})$`, "iu");
+const SPECIAL_MANIFEST_PATH = /(?:^|\/)wesl\.toml$/iu;
+
 /** Limits are the uncaptured entries that hide something a reader may need; exclusions are by design. */
 export const snapshotLimits = (snapshot: SnapshotInput): readonly UncapturedEntry[] =>
   snapshot.uncaptured.filter(({ kind, path: filePath, reason }) => reason !== "dependency-or-vcs-directory" &&
-    (reason !== "not-selected" || kind === "directory" || /\.(?:[cm]?[jt]sx?|rs|py|go|wgsl|wesl|ya?ml)$/iu.test(filePath) ||
-      /(?:^|\/)wesl\.toml$/iu.test(filePath)));
+    (reason !== "not-selected" || kind === "directory" || kind === "symlink" || SOURCE_PATH.test(filePath) ||
+      SPECIAL_MANIFEST_PATH.test(filePath)));
 
 const fingerprintOf = (parts: Omit<Snapshot, "fingerprint">): string => {
   const hash = createHash("sha256");

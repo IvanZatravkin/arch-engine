@@ -1,14 +1,10 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.uncapturedForPatterns = exports.filesForPattern = exports.isExcludedDirectory = exports.isSourceFile = exports.SOURCE_GLOB = exports.globRegex = void 0;
+exports.directoryCouldMatchGlob = exports.literalDirectoryPrefix = exports.SOURCE_SELECTION_VERSION = exports.expandGlobBraces = exports.uncapturedForPatterns = exports.filesForPattern = exports.isExcludedDirectory = exports.isSourceFile = exports.SOURCE_GLOB = exports.globRegex = void 0;
 /** Purpose: Select the source files a config's globs name, from the snapshot's file list. */
-const node_path_1 = __importDefault(require("node:path"));
 const languages_1 = require("../languages");
 const escapeRegex = (value) => value.replace(/[|\\{}()[\]^$+?.]/gu, "\\$&");
-// TypeScript extensions stay case-sensitive for ts-morph compatibility; all other registered extensions match case-insensitively.
+// Only the TypeScript provider requires exact extension case in wildcard globs.
 const caseInsensitiveExtensions = new Set(languages_1.LANGUAGE_REGISTRY.filter((entry) => entry.collector !== "typescript")
     .flatMap((entry) => entry.extensions.map((ext) => ext.slice(1).toLowerCase())));
 const globRegex = (pattern) => {
@@ -63,46 +59,71 @@ exports.SOURCE_GLOB = (0, languages_1.getLanguage)("typescript").sourceGlobs[0];
 const sourcePattern = (0, exports.globRegex)(exports.SOURCE_GLOB);
 const isSourceFile = (filePath) => sourcePattern.test(filePath) && !/\.d\.[cm]?ts$/u.test(filePath);
 exports.isSourceFile = isSourceFile;
-/** The directory a walk would start from: the literal prefix, or the nearest existing ancestor of it. */
-const walkRoot = (files, pattern) => {
-    const wildcard = pattern.search(/[?*{]/u);
-    const prefix = (wildcard < 0 ? pattern : pattern.slice(0, wildcard)).replace(/\/$/u, "");
-    if (wildcard < 0 && files.fileExists(files.absolute(prefix)))
-        return node_path_1.default.posix.dirname(prefix) === "." ? "" : node_path_1.default.posix.dirname(prefix);
-    let directory = prefix;
-    while (directory !== "" && !files.directoryExists(files.absolute(directory))) {
-        directory = node_path_1.default.posix.dirname(directory) === "." ? "" : node_path_1.default.posix.dirname(directory);
-    }
-    return directory;
-};
-/** A directory is excluded when it is, or lies under, one of the config's excluded directories. */
+/** A path is excluded when it is, or lies under, one of the config's excluded directories. */
 const isExcludedDirectory = (directory, excludedDirectories) => excludedDirectories.some((entry) => directory === entry || directory.startsWith(`${entry}/`));
 exports.isExcludedDirectory = isExcludedDirectory;
-const matchesPattern = (files, pattern, excludedDirectories) => {
+const matchesPattern = (pattern, excludedDirectories) => {
     const matcher = (0, exports.globRegex)(pattern);
-    const root = walkRoot(files, pattern);
-    return (filePath) => {
-        if (!matcher.test(filePath))
-            return false;
-        for (let directory = node_path_1.default.posix.dirname(filePath); directory !== "." && directory !== root && directory !== ""; directory = node_path_1.default.posix.dirname(directory)) {
-            if ((0, exports.isExcludedDirectory)(directory, excludedDirectories))
-                return false;
-        }
-        return true;
-    };
+    return (filePath) => matcher.test(filePath) && !(0, exports.isExcludedDirectory)(filePath, excludedDirectories);
 };
-/** Captured files matching the pattern, outside excluded directories below the walk root. */
+/** Captured files matching the pattern outside excluded directories. */
 const filesForPattern = (files, pattern, excludedDirectories) => {
-    const matches = matchesPattern(files, pattern, excludedDirectories);
+    const matches = matchesPattern(pattern, excludedDirectories);
     return files.listFiles().filter((filePath) => files.text(filePath) !== undefined && matches(filePath));
 };
 exports.filesForPattern = filesForPattern;
 /** Uncaptured files the same config globs and exclusions would have selected had they been captured. */
 const uncapturedForPatterns = (files, patterns, excludedDirectories) => {
-    const matchers = patterns.map((pattern) => matchesPattern(files, pattern, excludedDirectories));
+    const matchers = patterns.map((pattern) => matchesPattern(pattern, excludedDirectories));
     return [...new Set(files.provenance.limits
             .filter(({ kind }) => kind !== "directory")
             .map(({ path: filePath }) => filePath)
             .filter((filePath) => matchers.some((matches) => matches(filePath))))].sort();
 };
 exports.uncapturedForPatterns = uncapturedForPatterns;
+const expandBraceOnce = (pattern) => {
+    const open = pattern.indexOf("{");
+    const close = open < 0 ? -1 : pattern.indexOf("}", open);
+    if (open < 0 || close < 0)
+        return [pattern];
+    const prefix = pattern.slice(0, open);
+    const suffix = pattern.slice(close + 1);
+    return pattern.slice(open + 1, close).split(",").map((choice) => `${prefix}${choice}${suffix}`);
+};
+/** Expand brace alternations; returns undefined when expansion is too complex or unbalanced to disprove safely. */
+const expandGlobBraces = (pattern) => {
+    let results = [pattern];
+    for (let pass = 0; pass < 4 && results.some((item) => item.includes("{")); pass += 1) {
+        const next = results.flatMap(expandBraceOnce);
+        if (next.length > 64)
+            return undefined;
+        results = next;
+    }
+    return results.some((item) => item.includes("{")) ? undefined : results;
+};
+exports.expandGlobBraces = expandGlobBraces;
+/** Bumped when source/exclusion selection semantics change so stale cached stores miss. */
+exports.SOURCE_SELECTION_VERSION = 2;
+const literalDirectoryPrefix = (glob) => {
+    const directories = glob.split("/").slice(0, -1);
+    const end = directories.findIndex((segment) => /[?*{]/u.test(segment));
+    return directories.slice(0, end < 0 ? directories.length : end).join("/");
+};
+exports.literalDirectoryPrefix = literalDirectoryPrefix;
+const directoriesOverlap = (left, right) => left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+/** Literal directory prefixes can disprove overlap only when their paths are disjoint. */
+const directoryCouldMatchGlob = (directory, excludedDirectories, queryGlob, sourceGlob) => {
+    const omitted = directory === "." ? "" : directory.replace(/\/+$/u, "");
+    if (omitted !== "" && (0, exports.isExcludedDirectory)(omitted, excludedDirectories))
+        return false;
+    const prefix = (0, exports.literalDirectoryPrefix)(queryGlob);
+    if (prefix !== "" && (0, exports.isExcludedDirectory)(prefix, excludedDirectories))
+        return false;
+    const sourcePrefix = sourceGlob === undefined ? "" : (0, exports.literalDirectoryPrefix)(sourceGlob);
+    if (sourcePrefix !== "" && (0, exports.isExcludedDirectory)(sourcePrefix, excludedDirectories))
+        return false;
+    return (prefix === "" || omitted === "" || directoriesOverlap(omitted, prefix)) &&
+        (sourcePrefix === "" || omitted === "" || directoriesOverlap(omitted, sourcePrefix)) &&
+        (prefix === "" || sourcePrefix === "" || directoriesOverlap(prefix, sourcePrefix));
+};
+exports.directoryCouldMatchGlob = directoryCouldMatchGlob;

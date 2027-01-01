@@ -33,7 +33,7 @@ const collectInlineEngine = (files: Readonly<Record<string, string>>, inlineUseP
   const context: QueryContext = {
     files: fs,
     layers: [],
-    project: undefined,
+    session: undefined,
     rootDirectory: fs.root,
     sourceModules,
     sourceRoots: ["."],

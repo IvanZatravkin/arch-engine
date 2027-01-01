@@ -228,6 +228,21 @@ const normaliseSourceTree = (language, tree) => {
             provider, relation: "symbols", targetFile: target.filePath,
         });
     }
+    // An ambiguous site has no single relation target. Missing declarations can
+    // still limit a targets() query, even when no candidate proves a unique edge.
+    for (const site of full?.typescriptEvidence?.symbolSites ?? []) {
+        if (!site.candidates || site.target || !site.reason)
+            continue;
+        const { file, line, column } = site.span;
+        for (const targetFile of new Set(site.candidates.map((candidate) => candidate.file))) {
+            if (moduleFiles.has(targetFile) || node_path_1.default.isAbsolute(targetFile) || targetFile.split("/").includes("node_modules"))
+                continue;
+            limits.push({
+                detail: `${targetFile} is a candidate symbol target outside the ${provider} provider universe`,
+                kind: "uncaptured", location: { file, line, column }, provider, relation: "symbols", targetFile,
+            });
+        }
+    }
     for (const { consumer, target, line, typeOnly, outOfScope } of tree.consumers) {
         if (outOfScope !== true)
             continue;

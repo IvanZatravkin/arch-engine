@@ -15,6 +15,7 @@ import { QueryError } from "./errors";
 import { excluded, providerGlobs, universeOf, type EngineProvider, type EngineProviderName } from "./provider";
 export { isProviderSource, providerGlobs } from "./provider";
 export { rust } from "./rust-provider";
+import { isScoped, validateScope } from "./typescript";
 export { typescript } from "./typescript";
 export type { EngineProviderName, EngineProvider } from "./provider";
 import { Query } from "./query";
@@ -92,6 +93,7 @@ export interface EngineOptions {
 export const openEngine = (input: SnapshotInput | SnapshotFileSystem, options: EngineOptions): Engine => {
   const files = input instanceof SnapshotFileSystem ? input
     : new SnapshotFileSystem(input, options.dependencyTypes === "installed" ? installedDependencyTypes() : undefined);
+  for (const provider of options.providers) validateScope(provider, files);
   const { evidence, revision } = files.snapshot;
   if (options.providers.length === 0 && evidence?.history === undefined && evidence?.profile === undefined) {
     throw new QueryError("invalid-step", "openEngine needs at least one provider.");
@@ -119,9 +121,11 @@ export const openEngine = (input: SnapshotInput | SnapshotFileSystem, options: E
       const { catalog, factKeys, output } = provider.collect(files);
       if (factKeys === undefined || catalog.uncapturedSources !== undefined) payloadCacheable = false;
       catalogs.push(catalog);
-      const entries = (factKeys ?? []).filter((key) => catalog.has(key)).map((key) => [key.id, catalog.read(key)] as const);
-      if (!entries.every(([, values]) => values.every((value) => isJsonValue(value)))) payloadCacheable = false;
-      catalogEntries.push(entries);
+      if (cacheKey !== undefined && payloadCacheable) {
+        const entries = (factKeys ?? []).filter((key) => catalog.has(key)).map((key) => [key.id, catalog.read(key)] as const);
+        if (!entries.every(([, values]) => values.every((value) => isJsonValue(value)))) payloadCacheable = false;
+        catalogEntries.push(entries);
+      }
       return {
         ...output,
         sourceGlobs: provider.sourceGlobs ?? providerGlobs[provider.name],
@@ -129,6 +133,7 @@ export const openEngine = (input: SnapshotInput | SnapshotFileSystem, options: E
       };
     } catch (error) {
       if (provider.fatalOnError && !(error instanceof ProviderUnavailable)) throw error;
+      if (isScoped(provider)) payloadCacheable = false;
       // A provider that cannot collect leaves its families uncollected, so queries into it say not-collected rather than zero.
       const kind = error instanceof ProviderUnavailable ? "not-collected" : "parse-error";
       return {

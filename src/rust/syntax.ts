@@ -39,23 +39,52 @@ const emptyTree: RustSyntaxNode = {
 
 /** One parse result per distinct captured source text across the provider's fact queries; call `dispose()` to free WASM trees. */
 export const cachedRustParser = (parser: RustParser, fallbackToEmptyTree = true): RustParser & { dispose(): void } => {
-  const trees = new Map<string, RustSyntaxTree | null>();
+  const trees = new Map<string, { readonly tree: RustSyntaxTree | null; root?: RustSyntaxNode }>();
   return {
     dispose() {
-      for (const tree of trees.values()) tree?.delete?.();
+      for (const { tree } of trees.values()) tree?.delete?.();
       trees.clear();
     },
     parse(source) {
-      let tree = trees.get(source);
-      if (tree === undefined && !trees.has(source)) {
-        tree = parser.parse(source);
-        trees.set(source, tree);
+      let entry = trees.get(source);
+      if (entry === undefined) {
+        entry = { tree: parser.parse(source) };
+        trees.set(source, entry);
       }
-      if (tree === null || tree === undefined) return fallbackToEmptyTree ? { rootNode: emptyTree } : null;
-      return { rootNode: tree.rootNode };
+      if (entry.tree === null) return fallbackToEmptyTree ? { rootNode: emptyTree } : null;
+      return { rootNode: entry.root ??= cachedNode(entry.tree.rootNode) };
     },
   };
 };
+
+class CachedRustNode implements RustSyntaxNode {
+  private named?: readonly RustSyntaxNode[];
+  private all?: readonly RustSyntaxNode[];
+  private fields?: Map<string, RustSyntaxNode | null>;
+  private cachedItems?: readonly RustItem[];
+
+  constructor(private readonly node: RustSyntaxNode) {}
+
+  get type(): string { return this.node.type; }
+  get text(): string { return this.node.text; }
+  get hasError(): boolean { return this.node.hasError; }
+  get startPosition(): RustSyntaxNode["startPosition"] { return this.node.startPosition; }
+  get endPosition(): RustSyntaxNode["endPosition"] { return this.node.endPosition; }
+  get namedChildren(): readonly RustSyntaxNode[] { return this.named ??= this.node.namedChildren.map(cachedNode); }
+  get children(): readonly RustSyntaxNode[] { return this.all ??= this.node.children.map(cachedNode); }
+  items(read: () => readonly RustItem[]): readonly RustItem[] { return this.cachedItems ??= read(); }
+
+  childForFieldName(name: string): RustSyntaxNode | null {
+    this.fields ??= new Map();
+    if (!this.fields.has(name)) {
+      const field = this.node.childForFieldName(name);
+      this.fields.set(name, field === null ? null : cachedNode(field));
+    }
+    return this.fields.get(name)!;
+  }
+}
+
+const cachedNode = (node: RustSyntaxNode): RustSyntaxNode => node instanceof CachedRustNode ? node : new CachedRustNode(node);
 
 /** Strips line and nested block comments outside string and char literals, preserving lifetimes. */
 export const withoutComments = (value: string): string => {
@@ -238,11 +267,7 @@ export interface RustItem {
   readonly test: boolean;
 }
 
-/**
- * Lists the items under `parent`, skipping comments and attributes. `test` is true when `isTestAttribute` matches
- * any outer attribute on the item or any inner attribute on the container.
- */
-export const itemsOf = (parent: RustSyntaxNode): readonly RustItem[] => {
+const readItems = (parent: RustSyntaxNode): readonly RustItem[] => {
   const items: RustItem[] = [];
   let inherited = false;
   let attributes: string[] = [];
@@ -261,3 +286,10 @@ export const itemsOf = (parent: RustSyntaxNode): readonly RustItem[] => {
   }
   return items;
 };
+
+/**
+ * Lists the items under `parent`, skipping comments and attributes. `test` is true when `isTestAttribute` matches
+ * any outer attribute on the item or any inner attribute on the container.
+ */
+export const itemsOf = (parent: RustSyntaxNode): readonly RustItem[] =>
+  parent instanceof CachedRustNode ? parent.items(() => readItems(parent)) : readItems(parent);

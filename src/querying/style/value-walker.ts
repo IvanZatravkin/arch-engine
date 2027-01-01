@@ -1,280 +1,127 @@
 /** Purpose: Resolve authored CSS values, selectors, helpers, and unresolved producers. */
-import { Node as MorphNode, SyntaxKind, VariableDeclarationKind, type PropertyAssignment, type ShorthandPropertyAssignment } from "ts-morph";
-
-import { declarationsOf, identitiesOf, identityKey, resolvedSymbol } from "../symbols";
-
+import * as ast from "typescript7/ast";
+import { identityKey } from "../ts7-symbols";
+import type { StyleBindings } from "./bindings";
 import { visitStyleBranch } from "./branch-walker";
 import { visitStyleCall } from "./call-walker";
 import { staticPropertyName, styleInputsOf, type StyleInputBindings } from "./input-provenance";
 import { literalValueOf, literalsOf, originOf, scopeOf, selectorName, type StylePropertyOrigin, type StyleSelectorPredicate } from "./property-metadata";
 import { styleValueSignature } from "./value-signature";
-
 import type { StyleValueFacts } from "./values";
 
-const visitObject = (
-  node: MorphNode,
-  facts: StyleValueFacts,
-  seen: Set<MorphNode>,
-  rootDirectory: string,
-  bindings: StyleInputBindings,
-  producers: readonly string[],
-  producerTargets: readonly StylePropertyOrigin[],
-  producerOccurrences: readonly StylePropertyOrigin[],
-  selectors: readonly string[],
-): void => {
-  if (!MorphNode.isObjectLiteralExpression(node)) return;
-  const declarationScope = scopeOf(node, rootDirectory);
-  for (const property of node.getProperties()) {
-    if (MorphNode.isSpreadAssignment(property))
-      visitStyle(
-        property.getExpression(),
-        facts,
-        seen,
-        rootDirectory,
-        bindings,
-        false,
-        producers,
-        producerTargets,
-        producerOccurrences,
-        selectors,
-      );
-    else if (MorphNode.isShorthandPropertyAssignment(property)) {
-      const value = shorthandValueNode(property);
-      recordUnknownValue(value, property, facts, rootDirectory);
-      facts.properties.push({
-        inputs: styleInputsOf(value, bindings, rootDirectory),
-        declarationScope,
-        line: property.getStartLineNumber(),
-        literals: [],
-        literalValue: literalValueOf(value),
-        name: property.getName(),
-        origin: originOf(property, rootDirectory),
-        producers,
-        producerTargets,
-        producerOccurrences,
-        selectors,
-        value: property.getName(),
-        valueSignature: styleValueSignature(value, rootDirectory),
-      });
-    } else if (MorphNode.isPropertyAssignment(property))
-      visitProperty(property, facts, seen, rootDirectory, bindings, producers, producerTargets, producerOccurrences, selectors);
-  }
-};
+export interface StylePath {
+  readonly lookup: StyleBindings;
+  readonly facts: StyleValueFacts;
+  readonly seen: Set<ast.Node>;
+  readonly bindings: StyleInputBindings;
+  readonly rootFunction: boolean;
+  readonly producers: readonly string[];
+  readonly producerTargets: readonly StylePropertyOrigin[];
+  readonly producerOccurrences: readonly StylePropertyOrigin[];
+  readonly selectors: readonly string[];
+}
 
-const shorthandValueNode = (property: ShorthandPropertyAssignment): MorphNode => {
-  const name = property.getNameNode();
-  const declaration = resolvedSymbol(property.getValueSymbol())?.getValueDeclaration();
-  if (MorphNode.isVariableDeclaration(declaration))
-    return declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const
-      ? declaration.getInitializer() ?? name
-      : declaration.getNameNode();
-  if (MorphNode.isParameterDeclaration(declaration) || MorphNode.isBindingElement(declaration)) return declaration.getNameNode();
-  return name;
-};
+export type VisitStyle = (node: ast.Node, path: StylePath) => void;
 
-const recordUnknownValue = (node: MorphNode | undefined, property: MorphNode, facts: StyleValueFacts, rootDirectory: string): void => {
-  if (node === undefined || literalValueOf(node) !== undefined || isStructuredValue(node)) return;
-  facts.unknownValues.push(originOf(property, rootDirectory));
-};
-
-const isStructuredValue = (node: MorphNode, seen = new Set<MorphNode>()): boolean => {
+function isStructuredValue(node: ast.Node, lookup: StyleBindings, seen = new Set<ast.Node>()): boolean {
   if (seen.has(node)) return false;
   seen.add(node);
-  if (MorphNode.isObjectLiteralExpression(node) || MorphNode.isArrayLiteralExpression(node) ||
-    MorphNode.isArrowFunction(node) || MorphNode.isFunctionExpression(node) || MorphNode.isFunctionDeclaration(node)) return true;
-  if (MorphNode.isParenthesizedExpression(node) || MorphNode.isAsExpression(node) ||
-    MorphNode.isSatisfiesExpression(node) || MorphNode.isNonNullExpression(node))
-    return isStructuredValue(node.getExpression(), seen);
-  if (!MorphNode.isIdentifier(node) && !MorphNode.isPropertyAccessExpression(node)) return false;
-  return declarationsOf(node).some((declaration) => {
-    if (!MorphNode.isVariableDeclaration(declaration) && !MorphNode.isPropertyDeclaration(declaration)) return false;
-    const initializer = declaration.getInitializer();
-    return initializer !== undefined && isStructuredValue(initializer, seen);
-  });
-};
+  if (ast.isObjectLiteralExpression(node) || ast.isArrayLiteralExpression(node) ||
+    ast.isArrowFunction(node) || ast.isFunctionExpression(node) || ast.isFunctionDeclaration(node)) return true;
+  if (ast.isParenthesizedExpression(node) || ast.isAsExpression(node) ||
+    ast.isSatisfiesExpression(node) || ast.isNonNullExpression(node))
+    return isStructuredValue(node.expression, lookup, seen);
+  if (!ast.isIdentifier(node) && !ast.isPropertyAccessExpression(node)) return false;
+  return lookup.declarations(node).some((declaration) =>
+    (ast.isVariableDeclaration(declaration) || ast.isPropertyDeclaration(declaration)) &&
+    declaration.initializer !== undefined && isStructuredValue(declaration.initializer, lookup, seen));
+}
 
-const visitProperty = (
-  property: PropertyAssignment,
-  facts: StyleValueFacts,
-  seen: Set<MorphNode>,
-  rootDirectory: string,
-  bindings: StyleInputBindings,
-  producers: readonly string[],
-  producerTargets: readonly StylePropertyOrigin[],
-  producerOccurrences: readonly StylePropertyOrigin[],
-  selectors: readonly string[],
-): void => {
-  const nameNode = property.getNameNode();
-  const initializer = property.getInitializer();
-  if (MorphNode.isComputedPropertyName(nameNode)) {
-    const expression = nameNode.getExpression();
-    const computedName = staticPropertyName(expression, rootDirectory);
-    if (computedName === undefined) facts.unresolved.add(property.getText());
-    else if (selectorName(computedName, facts.isSelector))
-      visitStyle(
-        property.getInitializerOrThrow(),
-        facts,
-        seen,
-        rootDirectory,
-        bindings,
-        false,
-        producers,
-        producerTargets,
-        producerOccurrences,
-        [...selectors, computedName],
-      );
-    else {
-      recordUnknownValue(initializer, property, facts, rootDirectory);
-      facts.properties.push({
-        inputs: styleInputsOf(property.getInitializer(), bindings, rootDirectory),
-        declarationScope: scopeOf(property.getParent(), rootDirectory),
-        line: property.getStartLineNumber(),
-        literals: literalsOf(property.getInitializer()),
-        literalValue: literalValueOf(property.getInitializer()),
-        name: computedName,
-        origin: originOf(property, rootDirectory),
-        producers,
-        producerTargets,
-        producerOccurrences,
-        selectors,
-        value: property.getInitializer()?.getText() ?? "",
-        valueSignature: styleValueSignature(property.getInitializer(), rootDirectory),
-      });
+function visitObject(node: ast.ObjectLiteralExpression, path: StylePath): void {
+  const { facts, lookup, bindings, selectors, producers, producerTargets, producerOccurrences } = path;
+  const declarationScope = scopeOf(node, lookup);
+  const child = { ...path, rootFunction: false };
+  for (const property of node.properties) {
+    if (ast.isSpreadAssignment(property)) {
+      visitStyle(property.expression, child);
+      continue;
     }
-    return;
+    const shorthand = ast.isShorthandPropertyAssignment(property);
+    if (!shorthand && !ast.isPropertyAssignment(property)) continue;
+    const name = ast.isComputedPropertyName(property.name)
+      ? staticPropertyName(property.name.expression, lookup)
+      : property.name.getText().replace(/^['"]|['"]$/gu, "");
+    if (name === undefined) {
+      facts.unresolved.add(property.getText());
+      continue;
+    }
+    const value = shorthand ? lookup.shorthand(property) : property.initializer;
+    if (!shorthand && selectorName(name, facts.isSelector)) {
+      visitStyle(value, { ...child, selectors: [...selectors, name] });
+      continue;
+    }
+    const literalValue = literalValueOf(value, lookup);
+    const origin = originOf(property, lookup);
+    if (literalValue === undefined && !isStructuredValue(value, lookup)) facts.unknownValues.push(origin);
+    facts.properties.push({
+      declarationScope,
+      inputs: styleInputsOf(value, bindings, lookup),
+      line: origin.line,
+      literals: shorthand ? [] : literalsOf(value),
+      literalValue, name, origin, producers, producerTargets, producerOccurrences, selectors,
+      value: shorthand ? name : value.getText(),
+      valueSignature: styleValueSignature(value, lookup),
+    });
+    if (shorthand) continue;
+    if (ast.isObjectLiteralExpression(value)) visitObject(value, child);
+    if (ast.isCallExpression(value))
+      visitStyle(value, { ...child, facts: { ...facts, properties: [], unresolved: new Set() } });
   }
-  const name = property.getName().replace(/^['"]|['"]$/gu, "");
-  if (selectorName(name, facts.isSelector)) {
-    if (initializer !== undefined)
-      visitStyle(initializer, facts, seen, rootDirectory, bindings, false, producers, producerTargets,
-        producerOccurrences, [...selectors, name]);
-    return;
-  }
-  recordUnknownValue(initializer, property, facts, rootDirectory);
-  facts.properties.push({
-    inputs: styleInputsOf(initializer, bindings, rootDirectory),
-    declarationScope: scopeOf(property.getParent(), rootDirectory),
-    line: property.getStartLineNumber(),
-    literals: literalsOf(initializer),
-    literalValue: literalValueOf(initializer),
-    name,
-    origin: originOf(property, rootDirectory),
-    producers,
-    producerTargets,
-    producerOccurrences,
-    selectors,
-    value: initializer?.getText() ?? "",
-    valueSignature: styleValueSignature(initializer, rootDirectory),
-  });
-  if (initializer !== undefined) {
-    visitObject(initializer, facts, seen, rootDirectory, bindings, producers, producerTargets, producerOccurrences, selectors);
-    if (MorphNode.isCallExpression(initializer))
-      visitStyle(
-        initializer,
-        { calls: facts.calls, isSelector: facts.isSelector, properties: [], unresolved: new Set(), unknownValues: facts.unknownValues },
-        seen,
-        rootDirectory,
-        bindings,
-        false,
-        producers,
-        producerTargets,
-        producerOccurrences,
-        selectors,
-      );
-  }
-};
+}
 
-const visitStyle = (
-  node: MorphNode,
-  facts: StyleValueFacts,
-  seen: Set<MorphNode>,
-  rootDirectory: string,
-  bindings: StyleInputBindings = new Map(),
-  rootFunction = true,
-  producers: readonly string[] = [],
-  producerTargets: readonly StylePropertyOrigin[] = [],
-  producerOccurrences: readonly StylePropertyOrigin[] = [],
-  selectors: readonly string[] = [],
-): void => {
+function visitReference(node: ast.Node, path: StylePath): void {
+  const { lookup, facts } = path;
+  const declaration = lookup.declarations(node).at(0);
+  if (!declaration) {
+    facts.unresolved.add(node.getText());
+    return;
+  }
+  lookup.prime([declaration]);
+  const identity = lookup.identities(node).at(0);
+  if (identity) facts.calls.add(identityKey(identity));
+  visitStyle(declaration, {
+    ...path,
+    producers: identity ? [...path.producers, identityKey(identity)] : path.producers,
+    producerTargets: [...path.producerTargets, originOf(declaration, lookup)],
+    producerOccurrences: [...path.producerOccurrences, originOf(node, lookup)],
+  });
+}
+
+function visitStyle(node: ast.Node, path: StylePath): void {
+  const { facts, seen } = path;
   if (seen.has(node)) return;
   seen.add(node);
-  if (MorphNode.isObjectLiteralExpression(node))
-    visitObject(node, facts, seen, rootDirectory, bindings, producers, producerTargets, producerOccurrences, selectors);
-  else if (MorphNode.isArrayLiteralExpression(node))
-    for (const element of node.getElements())
-      visitStyle(element, facts, seen, rootDirectory, bindings, rootFunction, producers, producerTargets, producerOccurrences, selectors);
-  else if (MorphNode.isCallExpression(node))
-    visitStyleCall(node, facts, seen, rootDirectory, bindings, producers, producerTargets, producerOccurrences, selectors, visitStyle);
-  else if (MorphNode.isVariableDeclaration(node)) {
-    const initializer = node.getInitializer();
-    if (initializer !== undefined)
-      visitStyle(
-        initializer,
-        facts,
-        seen,
-        rootDirectory,
-        bindings,
-        rootFunction,
-        producers,
-        producerTargets,
-        producerOccurrences,
-        selectors,
-      );
+  if (ast.isObjectLiteralExpression(node)) visitObject(node, path);
+  else if (ast.isArrayLiteralExpression(node))
+    for (const element of node.elements) visitStyle(element, path);
+  else if (ast.isCallExpression(node)) visitStyleCall(node, path, visitStyle);
+  else if (ast.isVariableDeclaration(node)) {
+    if (node.initializer) visitStyle(node.initializer, path);
     else facts.unresolved.add(node.getText());
-  } else if (MorphNode.isIdentifier(node) || MorphNode.isPropertyAccessExpression(node))
-    visitReference(node, facts, seen, rootDirectory, bindings, rootFunction, producers, producerTargets, producerOccurrences, selectors);
-  else {
-    const handled = visitStyleBranch(
-      node,
-      facts,
-      seen,
-      rootDirectory,
-      bindings,
-      rootFunction,
-      producers,
-      producerTargets,
-      producerOccurrences,
-      selectors,
-      visitStyle,
-    );
-    if (!handled && node.getKind() !== SyntaxKind.UndefinedKeyword)
-      facts.unresolved.add(node.getText());
-  }
+  } else if (ast.isIdentifier(node) || ast.isPropertyAccessExpression(node)) visitReference(node, path);
+  else if (!visitStyleBranch(node, path, visitStyle) && node.kind !== ast.SyntaxKind.UndefinedKeyword)
+    facts.unresolved.add(node.getText());
   seen.delete(node);
-};
+}
 
-const visitReference = (
-  node: MorphNode,
-  facts: StyleValueFacts,
-  seen: Set<MorphNode>,
-  rootDirectory: string,
-  bindings: StyleInputBindings,
-  rootFunction: boolean,
-  producers: readonly string[],
-  producerTargets: readonly import("./property-metadata").StylePropertyOrigin[],
-  producerOccurrences: readonly import("./property-metadata").StylePropertyOrigin[],
-  selectors: readonly string[],
-): void => {
-  const declaration = declarationsOf(node).at(0);
-  const identity = identitiesOf(node, rootDirectory).at(0);
-  if (declaration === undefined) facts.unresolved.add(node.getText());
-  else {
-    const next = identity === undefined ? producers : [...producers, identityKey(identity)];
-    const target = originOf(declaration, rootDirectory);
-    const occurrence = originOf(node, rootDirectory);
-    if (identity !== undefined) facts.calls.add(identityKey(identity));
-    visitStyle(declaration, facts, seen, rootDirectory, bindings, rootFunction, next, [...producerTargets, target], [...producerOccurrences, occurrence], selectors);
-  }
-};
-
-const collectStyleValues = (
-  styles: readonly MorphNode[],
-  rootDirectory: string,
-  isSelector: StyleSelectorPredicate | undefined,
-): StyleValueFacts => {
+export function collectStyleValues(
+  styles: readonly ast.Node[], lookup: StyleBindings, isSelector: StyleSelectorPredicate | undefined,
+): StyleValueFacts {
   const facts: StyleValueFacts = { calls: new Set(), isSelector, properties: [], unresolved: new Set(), unknownValues: [] };
-  for (const style of styles) visitStyle(style, facts, new Set(), rootDirectory);
+  lookup.prime(styles);
+  for (const style of styles) visitStyle(style, {
+    facts, lookup, bindings: new Map(), seen: new Set(), rootFunction: true,
+    producers: [], producerTargets: [], producerOccurrences: [], selectors: [],
+  });
   return facts;
-};
-
-export { collectStyleValues };
+}

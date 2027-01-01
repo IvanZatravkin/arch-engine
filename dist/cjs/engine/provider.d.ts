@@ -53,7 +53,7 @@ export declare const contextFlags: {
     }[];
     sourceRoots: readonly string[];
 };
-export declare const contextFor: (files: SnapshotFileSystem, sourceModules: readonly SourceModuleInput[], project: QueryContext["project"], includeReviewEvidence?: boolean, flags?: {
+export declare const contextFor: (files: SnapshotFileSystem, sourceModules: readonly SourceModuleInput[], session: QueryContext["session"], includeReviewEvidence?: boolean, flags?: {
     collectCommonJs: boolean;
     includeEndPositions: boolean;
     includeHeritageKinds: boolean;

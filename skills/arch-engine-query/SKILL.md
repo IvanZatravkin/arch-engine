@@ -59,14 +59,14 @@ Open the query with the most specific scope you already hold, then narrow inside
 - `export const f = () => ...` is collected with `kind: "variable"`, not `"function"`, and nested arrow functions are queried through their enclosing declaration or `sites(...)`.
 - Higher-order components written as `export const Comp = wrap(function Comp() {})` emit both an outer `kind: "variable", exported: true` and an inner `kind: "function", exported: false`; pass `exported: true` or `kind: "variable"` to disambiguate `--one`.
 - Class, interface, and enum members live under `members(...)`, not `declarations(...)` (e.g. `[["files", "src/a.ts"], ["declarations", { "name": "Registry" }], ["members", { "name": "create" }]]`).
-- JSX component renders are emitted as `site:jsx` (`sites({ "kind": "jsx", "target": { "name": "Dialog" } })`), not `sources({ "kind": "calls" })`. Follow `sites(...)` with `targets(...)` when you want target declarations.
+- Who renders a component: `[["declarations",{"name":"Dialog","exported":true}],["sources",{"kind":"jsx"}]]` returns the `site:jsx` render sites; add `["container"]` for the rendering declarations. `sources({"kind":"calls"})` never returns JSX renders, and `React.lazy` or other dynamic renders are not resolved to a target.
 
 ### 2. Chain steps
 
 Pass a single JSON step list (`{"v":1,"steps":[...]}` or `[[...], ...]`) combining narrowing, relation traversal, and filtering:
 
 - **Narrowing:** `files`, `declarations` (`kind`, `name`, `qualifiedName`, `exported`), `members` (`name`), `sites` (`kind`: `call` | `construct` | `reference` | `type-reference` | `import` | `use` | `literal` | `jsx` | `test-module` | `unsafe` | `lint-attribute` | `ignored-test` | `initializer`, `target: { name, file }`, `text`, `textIncludes`), `packages` (`kind`, `name`, `glob`), `extensions` (`kind`, `name`).
-- **Following:** `targets`, `sources`, `imports` (`{ typeOnly }`), `importedBy` (`{ typeOnly }`), `reachable` (`{ typeOnly }`), `heritage` (`"extends"` | `"implements"`), `container`, `dependencies` (Rust crates).
+- **Following:** `targets`, `sources` (`{ kind }`: `calls` | `jsx` | `imports` | `re-exports`, plus the extension links `entry-module`, `exposes`, `style-origin`, `extension-link`; default: calls, constructions and references), `imports` (`{ typeOnly }`), `importedBy` (`{ typeOnly }`), `reachable` (`{ typeOnly }`), `heritage` (`"extends"` | `"implements"`), `container`, `dependencies` (Rust crates).
 - **Filtering:** `where` (`{ attrs }` or `{ modulePathPrefix }`), `provider` (`"typescript"` | `"rust"` | `"wgsl"` | `"python"` | `"go"` | `"ruby"` | `"yaml"` — covering TypeScript/JavaScript (TS/JS), Rust, WGSL (as Naga IR), Python, Go, Ruby, and YAML).
 
 TypeScript aliased call inside a multi-line function (skips comments and string literals):
@@ -201,37 +201,51 @@ When `--one` exits `1` (or `.one()` throws `QueryError`), do **not** drop to `gr
 
 ### 4. Write a provider extension instead of `readFile` + string search
 
-When no built-in step exposes a fact you need, register a provider extension inside `openEngine` rather than reading files and scanning strings:
+When no built-in step exposes a fact you need, register a provider extension inside `openEngine`. In querying contract version 2, replace the project lookup with `requireQuerySession(context)` and use `session.ast` for compiler guards. This extension collects custom JSX tags from the selected files.
 
 ```ts
 import { engineExtension, openEngine, typescript } from "arch-engine/engine";
-import { defineFactKey, requireQueryProject } from "arch-engine/querying";
+import { defineFactKey, requireQuerySession, type CompilerNode } from "arch-engine/querying";
 
-const key = defineFactKey<{ file: string; line: number; tag: string }>("custom-tag");
+const key = defineFactKey<{ file: string; line: number; column: number; tag: string }>("custom-tag");
 
 const customTags = engineExtension(
   {
     key,
-    cacheKey: "custom-tag-query:v1",
+    cacheKey: "custom-tag-query:v2",
     collect(context) {
-      const project = requireQueryProject(context); // reads the snapshot's compiler session, never disk
-      return project.getSourceFiles().flatMap(/* inspect AST nodes */ () => []);
+      const session = requireQuerySession(context);
+      const { ast } = session;
+      return context.sourceModules.flatMap(({ filePath }) => {
+        const tags: { file: string; line: number; column: number; tag: string }[] = [];
+        const visit = (node: CompilerNode): void => {
+          if (ast.isJsxOpeningElement(node) || ast.isJsxSelfClosingElement(node)) {
+            const tag = node.tagName.getText();
+            const { file, line, column } = session.positionOf(node.tagName);
+            if (tag.includes("-")) tags.push({ file, line, column, tag });
+          }
+          node.forEachChild(visit);
+        };
+        const source = session.sourceFor(filePath);
+        if (source) visit(source);
+        return tags;
+      });
     },
   },
   (facts) => ({
     families: ["extension"],
     entities: facts.map((fact) => ({
-      id: `typescript:extension:${fact.file}#${fact.tag}@${fact.line}:1`,
+      id: `typescript:extension:${fact.file}#${fact.tag}@${fact.line}:${fact.column}`,
       kind: "extension",
       subkind: "custom-tag",
       name: fact.tag,
-      location: { file: fact.file, line: fact.line, column: 1 },
+      location: { file: fact.file, line: fact.line, column: fact.column },
       provider: "typescript",
       certainty: "syntax",
     })),
     relations: [],
   }),
-  "custom-tag-normaliser:v1",
+  "custom-tag-normaliser:v2",
 );
 
 const engine = openEngine(snapshot, { providers: [typescript({ tsconfig: "tsconfig.json", extensions: [customTags] })] });

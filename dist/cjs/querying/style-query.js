@@ -20,13 +20,13 @@ const createStyleQuery = (config) => {
         throw new Error("Style query JSX attributes must declare names and complete helper selectors.");
     const key = (0, index_1.defineFactKey)(config.id);
     return {
-        ...(config.isSelector === undefined ? { cacheKey: JSON.stringify([config.id, config.factories, config.jsxAttributes ?? []]) } : {}),
+        ...(config.isSelector === undefined ? { cacheKey: JSON.stringify(["style-query-v2", config.id, config.factories, config.jsxAttributes ?? []]) } : {}),
         key,
         collect: (context) => {
             const production = new Set(context.sourceModules
                 .filter(({ kind }) => (0, index_1.isRuntimeModule)(kind))
                 .map(({ filePath }) => filePath));
-            return (0, values_1.collectStyleDefinitions)((0, index_1.requireQueryProject)(context), production, context.rootDirectory, config);
+            return (0, values_1.collectStyleDefinitions)((0, index_1.requireQuerySession)(context), production, context.rootDirectory, config);
         },
     };
 };
@@ -143,6 +143,6 @@ const styleProvenanceExtension = (config) => {
             }
         }
         return { entities, families: ["extension:style-definition", "site:style-property", "relation:style-origin", "style:literal-value"], limitScopes, limits, relations };
-    }, stableOptions === undefined ? undefined : `style-provenance-v1:${stableOptions}`);
+    }, stableOptions === undefined ? undefined : `style-provenance-v2:${stableOptions}`);
 };
 exports.styleProvenanceExtension = styleProvenanceExtension;

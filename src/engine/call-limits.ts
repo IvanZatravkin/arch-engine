@@ -7,10 +7,9 @@ import type { Store } from "./store";
 const refused = (relation: Relation): boolean =>
   relation.kind === "calls" && !relation.resolved && typeof relation.attrs?.reason === "string";
 
-const skipDispatch = (relation: Relation, targetName: string | undefined, names: ReadonlySet<string> | undefined): boolean => {
+const skipNamedRefusal = (relation: Relation, targetName: string | undefined, names: ReadonlySet<string> | undefined): boolean => {
   const calleeName = relation.attrs?.calleeName;
-  if (relation.provider !== "rust" || relation.attrs?.reason !== "dispatch" ||
-    typeof calleeName !== "string" || calleeName.length === 0) return false;
+  if (typeof calleeName !== "string" || calleeName.length === 0) return false;
   return targetName !== undefined ? calleeName !== targetName : names?.has(calleeName) === false;
 };
 
@@ -33,12 +32,12 @@ const relationsForStep = (
     const matched = new Set(output.map(({ id }) => id));
     const sites = ofKind(store, input, "site").filter((site) => site.subkind === "call" && !matched.has(site.id) && siteMatches(site, arg));
     return sites.flatMap(({ id }) => store.outgoing(id, ["calls"]).filter(refused).filter(({ provider }) => eligible.includes(provider))
-      .filter((relation) => !skipDispatch(relation, arg.target?.name, undefined)));
+      .filter((relation) => !skipNamedRefusal(relation, arg.target?.name, undefined)));
   }
   if (name === "sources" && (arg?.kind === undefined || arg.kind === "calls") && input !== undefined && input.length > 0) {
     return store.relations(["calls"]).filter((relation) => refused(relation) && eligible.includes(relation.provider) &&
       input.some(({ provider }) => provider === relation.provider) && relationMatchesRole(relation, arg?.role))
-      .filter((relation) => !skipDispatch(relation, undefined, callNames(input, relation.provider)));
+      .filter((relation) => !skipNamedRefusal(relation, undefined, callNames(input, relation.provider)));
   }
   if (name === "targets" && (arg?.kind === undefined || arg.kind === "calls") && input !== undefined) {
     return input.flatMap(({ id, provider }) => eligible.includes(provider) ? store.outgoing(id, ["calls"]) : [])

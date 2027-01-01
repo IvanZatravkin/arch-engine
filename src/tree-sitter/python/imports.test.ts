@@ -67,9 +67,9 @@ describe("Python import resolution", () => {
     expect(discoverPythonRoots({ "src/main.py": "" })).toEqual(["", "src"]);
     expect(resolvePythonModulePath(0, "pkg", "main.py", {
       "pkg.py": "", "pkg/__init__.py": "", "pkg/child.py": "",
-    }, [""])).toEqual({ kind: "module", file: "pkg/__init__.py", isPackage: true });
+    }, [""])).toEqual({ kind: "module", file: "pkg/__init__.py", isPackage: true, rootKind: "script-folder" });
     expect(resolvePythonModulePath(0, "pkg", "main.py", { "pkg.py": "", "pkg/child.py": "" }, [""]))
-      .toEqual({ kind: "module", file: "pkg.py", isPackage: false });
+      .toEqual({ kind: "module", file: "pkg.py", isPackage: false, rootKind: "script-folder" });
   });
 
   it("resolves relative dots and refuses a path that climbs past the repository root", () => {
@@ -87,10 +87,10 @@ describe("Python import resolution", () => {
       extracted("main.py", [from("pkg", "codec")]),
     ]);
     expect(resolvePythonModulePath(0, "pkg", "main.py", { "pkg/codec.py": "" }, [""]))
-      .toEqual({ kind: "namespace", dir: "pkg" });
+      .toEqual({ kind: "namespace", dir: "pkg", rootKind: "script-folder" });
     expect(output.relations).toEqual([expect.objectContaining({
       kind: "imports", resolved: true, to: moduleFact("pkg/codec.py").id,
-      attrs: { names: ["codec"] },
+      attrs: { names: ["codec"], rootKind: "script-folder" },
     })]);
   });
 
@@ -100,9 +100,9 @@ describe("Python import resolution", () => {
       directImport("a.b", "a", undefined, "1:1:1:8"), directImport("a.b", "c", "c", "2:1:2:12"),
     ])]);
     expect(output.resolvedImports.get("main.py")?.bindings).toEqual(expect.arrayContaining([
-      expect.objectContaining({ boundName: "a", prefixSegments: ["a"], target: { kind: "module", file: "a/__init__.py", isPackage: true } }),
-      expect.objectContaining({ boundName: "a", prefixSegments: ["a", "b"], target: { kind: "module", file: "a/b.py", isPackage: false } }),
-      expect.objectContaining({ boundName: "c", prefixSegments: ["c"], target: { kind: "module", file: "a/b.py", isPackage: false } }),
+      expect.objectContaining({ boundName: "a", prefixSegments: ["a"], target: { kind: "module", file: "a/__init__.py", isPackage: true, rootKind: "script-folder" } }),
+      expect.objectContaining({ boundName: "a", prefixSegments: ["a", "b"], target: { kind: "module", file: "a/b.py", isPackage: false, rootKind: "script-folder" } }),
+      expect.objectContaining({ boundName: "c", prefixSegments: ["c"], target: { kind: "module", file: "a/b.py", isPackage: false, rootKind: "script-folder" } }),
     ]));
   });
 

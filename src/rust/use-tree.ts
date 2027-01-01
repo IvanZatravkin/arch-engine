@@ -124,11 +124,13 @@ const collectDeclsAndUses = (
   inModuleScope = true,
   scopeKey = mod.id,
   inCfgTest = false,
+  onModuleItem?: (child: RustSyntaxNode, itemCfgTest: boolean) => void,
 ): void => {
   const blockCfgTest = inCfgTest || hasInnerCfgTest(block);
   for (const { attributes, node: child } of itemsOf(block)) {
-    if (child.type === "mod_item") continue;
     const itemCfgTest = blockCfgTest || attributes.some(isPositiveCfgTest);
+    if (inModuleScope) onModuleItem?.(child, itemCfgTest);
+    if (child.type === "mod_item") continue;
     if (child.type === "macro_definition" && attributes.some((attr) => attrPath(attr) === "macro_export")) {
       const macroName = child.childForFieldName("name")?.text;
       if (macroName) mod.exportedMacros.add(macroName);
@@ -186,11 +188,8 @@ const collectDeclsAndUses = (
   }
 };
 
-const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<string, ModNode>, inCfgTest = false): void => {
-  const blockCfgTest = inCfgTest || hasInnerCfgTest(block);
-  collectDeclsAndUses(block, cur, true, cur.id, blockCfgTest);
-  cur.rawCalls.push(...collectRawCallPaths(block, cur.filePath, cur.id));
-  for (const { attributes, node: child } of itemsOf(block)) {
+const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<string, ModNode>, includeCalls: boolean, inCfgTest = false): void => {
+  const visitModuleItem = (child: RustSyntaxNode, itemCfgTest: boolean): void => {
     const macroNode = child.type === "macro_invocation" ? child
       : child.type === "expression_statement" && child.namedChildren[0]?.type === "macro_invocation" ? child.namedChildren[0] : undefined;
     if (macroNode !== undefined) {
@@ -202,13 +201,12 @@ const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<str
           cur.unmodelledChildren.set(match[1]!, `macro-module at ${cur.filePath}:${macroNode.startPosition.row + 1}`);
         }
       }
-      continue;
+      return;
     }
-    if (child.type !== "mod_item") continue;
+    if (child.type !== "mod_item") return;
     const name = child.childForFieldName("name")?.text;
     const body = child.childForFieldName("body");
-    if (!name || body === null) continue;
-    const itemCfgTest = blockCfgTest || attributes.some(isPositiveCfgTest);
+    if (!name || body === null) return;
     const inlineNode: ModNode = {
       allReachableViaCfgTest: cur.allReachableViaCfgTest,
       children: new Map(), crateManifest: cur.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: cur.filePath,
@@ -219,13 +217,17 @@ const visitModuleBlock = (block: RustSyntaxNode, cur: ModNode, modNodes: Map<str
     };
     cur.children.set(name, inlineNode);
     modNodes.set(inlineNode.id, inlineNode);
-    visitModuleBlock(body, inlineNode, modNodes, itemCfgTest);
-  }
+    visitModuleBlock(body, inlineNode, modNodes, includeCalls, itemCfgTest);
+  };
+  collectDeclsAndUses(block, cur, true, cur.id, inCfgTest, visitModuleItem);
+  if (includeCalls) cur.rawCalls.push(...collectRawCallPaths(block, cur.filePath, cur.id));
 };
 
-export const buildModNodes = (modules: readonly RustModule[]): Map<string, ModNode> => {
+export const buildModNodes = (modules: readonly RustModule[], options: { readonly includeCalls?: boolean } = {}): Map<string, ModNode> => {
   const modNodes = new Map<string, ModNode>();
   const keyOf = (module: RustModule): string => `${module.rootId}\0${module.filePath}`;
+  const inlineModuleKeys = new Set(modules.flatMap(({ inlineChildren }) => inlineChildren.map(({ child }) => keyOf(child))));
+  const { includeCalls = true } = options;
   for (const module of modules) {
     modNodes.set(keyOf(module), {
       allReachableViaCfgTest: module.allReachableViaCfgTest,
@@ -238,12 +240,15 @@ export const buildModNodes = (modules: readonly RustModule[]): Map<string, ModNo
   }
   for (const module of modules) {
     const node = modNodes.get(keyOf(module))!;
-    if (module.parent !== undefined) (node as { parent: ModNode | undefined }).parent = modNodes.get(keyOf(module.parent));
+    // Inline children point to their containing file here; inlineChildren below supplies the actual parent node.
+    if (module.parent !== undefined && !inlineModuleKeys.has(keyOf(module))) {
+      (node as { parent: ModNode | undefined }).parent = modNodes.get(keyOf(module.parent));
+    }
     for (const [name, child] of module.children) {
       const childNode = modNodes.get(keyOf(child));
       if (childNode !== undefined) node.children.set(name, childNode);
     }
-    visitModuleBlock(module.tree, node, modNodes);
+    visitModuleBlock(module.tree, node, modNodes, includeCalls);
     for (const { child, inline, name } of module.inlineChildren) {
       const childNode = modNodes.get(keyOf(child));
       let owner: ModNode | undefined = node;

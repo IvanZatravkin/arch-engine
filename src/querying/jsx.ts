@@ -1,15 +1,17 @@
 /** Purpose: Select JSX elements by configured syntax and resolved package origins. */
-import { Node as MorphNode, SyntaxKind } from "ts-morph";
+import * as ast from "typescript7/ast";
 
+import { defineFactKey, isRuntimeModule, requireQuerySession, type FactQuery } from "./index";
+import { legacyPosition } from "./legacy-position";
+import type { QuerySession } from "./ts7-session";
+import { isChecked, selectedSource } from "./ts7-session-syntax";
 import {
   comesFromPackageExport,
   identitiesOf,
-  projectPath,
+  primeSymbols,
   type PackageExportSelector,
   type SymbolIdentity,
-} from "./symbols";
-
-import { defineFactKey, isRuntimeModule, requireQueryProject, type FactQuery } from "./index";
+} from "./ts7-symbols";
 
 interface JsxQueryConfig {
   readonly attributes?: readonly string[];
@@ -33,13 +35,22 @@ interface JsxElementFact {
   readonly target: readonly SymbolIdentity[];
 }
 
-const matchesOrigin = (node: MorphNode, selector: PackageExportSelector): boolean =>
-  comesFromPackageExport(node, selector) ||
-  (MorphNode.isPropertyAccessExpression(node) &&
-    comesFromPackageExport(node.getExpression(), selector));
+const matchesOrigin = (session: QuerySession, node: ast.Node, selector: PackageExportSelector): boolean =>
+  comesFromPackageExport(session, node, selector) ||
+  (ast.isPropertyAccessExpression(node) && comesFromPackageExport(session, node.expression, selector));
 
-const jsxIntrinsicName = (tag: MorphNode): string | undefined =>
-  MorphNode.isIdentifier(tag) && /^[a-z]/u.test(tag.getText()) ? tag.getText() : undefined;
+const jsxIntrinsicName = (tag: ast.Node): string | undefined =>
+  ast.isIdentifier(tag) && /^[a-z]/u.test(tag.getText()) ? tag.getText() : undefined;
+
+const openingElements = (source: ast.SourceFile): ast.JsxOpeningLikeElement[] => {
+  const elements: ast.JsxOpeningLikeElement[] = [];
+  const visit = (node: ast.Node): void => {
+    if (ast.isJsxOpeningLikeElement(node)) elements.push(node);
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return elements;
+};
 
 const createJsxQuery = (config: JsxQueryConfig): FactQuery<JsxElementFact> => {
   if (config.id.trim().length === 0) throw new Error("JSX query id must be non-empty.");
@@ -54,40 +65,41 @@ const createJsxQuery = (config: JsxQueryConfig): FactQuery<JsxElementFact> => {
   return {
     key,
     collect: (context) => {
+      const session = requireQuerySession(context);
       const production = new Set(context.sourceModules
         .filter(({ kind }) => isRuntimeModule(kind)).map(({ filePath }) => filePath));
-      return requireQueryProject(context).getSourceFiles().flatMap((source) => {
-        const filePath = projectPath(source, context.rootDirectory);
-        if (!production.has(filePath)) return [];
-        const elements = [
-          ...source.getDescendantsOfKind(SyntaxKind.JsxOpeningElement),
-          ...source.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
-        ].sort((left, right) => left.getStart() - right.getStart());
+      return [...production].flatMap((filePath) => {
+        if (!/\.[cm]?[jt]sx?$/iu.test(filePath)) return [];
+        const source = selectedSource(session, filePath);
+        const elements = openingElements(source);
+        if (elements.length === 0) return [];
+        const checked = isChecked(session, source);
+        if (checked) primeSymbols(session, elements.map(({ tagName }) => tagName));
         return elements.flatMap((element) => {
-          const tag = element.getTagNameNode();
+          const tag = element.tagName;
           const tagName = tag.getText();
           const intrinsic = jsxIntrinsicName(tag);
-          const origins = (config.origins ?? []).filter((selector) =>
-            matchesOrigin(tag, selector));
+          const origins = checked ? (config.origins ?? []).filter((selector) =>
+            matchesOrigin(session, tag, selector)) : [];
           const selected =
             (config.intrinsics?.includes(intrinsic ?? "") ?? false) ||
             origins.length > 0 ||
             (config.intrinsics === undefined && config.origins === undefined);
           if (!selected) return [];
           return [{
-            attributes: element.getAttributes().flatMap((attribute) => {
-              if (!MorphNode.isJsxAttribute(attribute)) return [];
-              const name = attribute.getNameNode().getText();
+            attributes: element.attributes.properties.flatMap((attribute) => {
+              if (!ast.isJsxAttribute(attribute)) return [];
+              const name = attribute.name.getText();
               return config.attributes?.includes(name) === false
                 ? []
-                : [{ name, value: attribute.getInitializer()?.getText() ?? "" }];
+                : [{ name, value: attribute.initializer?.getText() ?? "" }];
             }),
             filePath,
             intrinsic,
-            line: element.getStartLineNumber(),
+            line: legacyPosition(element).line,
             origins,
             tag: tagName,
-            target: identitiesOf(tag, context.rootDirectory),
+            target: checked ? identitiesOf(session, tag, context.rootDirectory) : [],
           }];
         });
       });

@@ -1,5 +1,6 @@
 import type { FactCatalog } from "../querying";
 import type { FactProvenance, SnapshotFileSystem } from "../snapshot";
+import { STORE_CACHE_VERSION } from "../snapshot/store-cache";
 import { Store, type ProviderOutput } from "./store";
 import type { Entity, Limit, LimitScope, Relation } from "./schema";
 export interface CachedProviderPayload {
@@ -16,7 +17,7 @@ export interface CachedProviderPayload {
 }
 export type CachedCatalogEntries = readonly (readonly [string, readonly unknown[]])[];
 export interface CachedStorePayload {
-    readonly v: 6;
+    readonly v: typeof STORE_CACHE_VERSION;
     readonly key: string;
     readonly outputs: readonly CachedProviderPayload[];
     readonly catalogs: readonly CachedCatalogEntries[];

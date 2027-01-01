@@ -88,7 +88,20 @@ const anchorFailures = (row: RuleRow): string[] => (row.anchors ?? []).flatMap((
 
 const selectorOf = (rule: GateRule): string => isScoped(rule) ? rule.selector ?? rule.id : rule.id;
 
+const findDuplicateSelectors = (rules: readonly GateRule[]): string[] => {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const rule of rules) {
+    const selector = selectorOf(rule);
+    if (seen.has(selector)) duplicates.add(selector);
+    else seen.add(selector);
+  }
+  return [...duplicates].sort();
+};
+
 const placeOf = ({ source }: ArchitectureFinding): string => `${source.filePath}${source.line === undefined ? "" : `:${String(source.line)}`}`;
+
+const hasNewFindings = (row: Pick<RuleRow, "gating" | "findings">): boolean => row.gating && row.findings.new > 0;
 
 const flagOf = (row: Omit<RuleRow, "flag">, declared: boolean): Flag => {
   const { population, target, minPopulation, findings } = row;
@@ -100,6 +113,7 @@ const flagOf = (row: Omit<RuleRow, "flag">, declared: boolean): Flag => {
   if (target?.count === 0) return "empty-target";
   if (minPopulation !== undefined && (population ?? 0) < minPopulation) return "below-min-population";
   if (findings.outside > 0) return "outside-scope";
+  if (hasNewFindings(row)) return "new-findings";
   if (findings.stale > 0) return "stale";
   if (findings.accepted > 0 && findings.new === 0) return "fully-baselined";
   return row.gating ? "ok" : "report-only";
@@ -108,22 +122,45 @@ const flagOf = (row: Omit<RuleRow, "flag">, declared: boolean): Flag => {
 export const runGate = (engine: Engine, config: GateConfig, model: () => CodebaseModel = () => {
   throw new Error("A legacy rule needs facts: pass a model to runGate, or set `model` in the gate config.");
 }): Census => {
+  const duplicateSelectors = findDuplicateSelectors(config.rules);
+  if (duplicateSelectors.length > 0) {
+    throw new Error(`Duplicate gate rule selector(s): ${duplicateSelectors.join(", ")}. Give each rule a distinct selector.`);
+  }
   const executions = config.rules.map((rule) => execute(engine, rule, model));
   const entries = config.baseline?.entries ?? [];
-  const { acceptedIndexes, stale } = matchBaseline(executions.flatMap(({ findings }) => findings ?? []), entries);
+  const gatingSelectors = new Set(config.gating);
+  const allocationOrder = executions
+    .map((execution, index) => {
+      const selector = selectorOf(execution.rule);
+      return { execution, index, selector, gating: gatingSelectors.has(selector) };
+    })
+    .sort((left, right) =>
+      Number(right.gating) - Number(left.gating)
+      || (left.selector < right.selector ? -1 : left.selector > right.selector ? 1 : left.index - right.index));
+  const offsets = new Map<number, number>();
+  const orderedFindings: ArchitectureFinding[] = [];
+  for (const { execution, index } of allocationOrder) {
+    offsets.set(index, orderedFindings.length);
+    for (const item of execution.findings ?? []) orderedFindings.push(item);
+  }
+  const { acceptedIndexes, stale } = matchBaseline(orderedFindings, entries);
   const skipped = new Set(executions.filter(({ findings }) => findings === undefined).map(({ rule }) => rule.id));
   // Baseline entries are keyed by rule id, which multiple selectors can share.
   const staleEntries = stale.filter(({ rule }) => !skipped.has(rule));
   const accepted = new Set(acceptedIndexes);
-  let occurrence = 0;
-  const staleSeen = new Set<string>();
-  const rows = executions.map(({ rule, findings = [], scope, target, anchors, evidence }): RuleRow => {
-    const acceptedOccurrences = findings.map(() => accepted.has(occurrence++));
+  const staleOwner = new Map<string, number>();
+  for (const { execution, index } of allocationOrder) {
+    if (!staleOwner.has(execution.rule.id)) staleOwner.set(execution.rule.id, index);
+  }
+  const rows = executions.map(({ rule, findings = [], scope, target, anchors, evidence }, index): RuleRow => {
+    const offset = offsets.get(index) ?? 0;
+    const acceptedOccurrences = findings.map((_, findingIndex) => accepted.has(offset + findingIndex));
     const allowed = new Set(scope?.result.items.map(({ location }) => location.file));
     const extra = (isScoped(rule) ? rule.locations ?? [] : []).map(globRegex);
     const outside = scope === undefined ? [] : findings.filter(({ source }) => !allowed.has(source.filePath) && !extra.some((pattern) => pattern.test(source.filePath)));
-    const stale = staleSeen.has(rule.id) ? 0 : staleEntries.filter(({ rule: id }) => id === rule.id).reduce((sum, { count }) => sum + (count ?? 1), 0);
-    staleSeen.add(rule.id);
+    const stale = staleOwner.get(rule.id) === index
+      ? staleEntries.filter(({ rule: id }) => id === rule.id).reduce((sum, { count }) => sum + (count ?? 1), 0)
+      : 0;
     const scopeLimits = incompleteLimits(scope?.result.limits ?? [], scope?.steps.steps);
     const targetLimits = incompleteLimits(target?.result.limits ?? [], target?.steps.steps);
     const evidenceLimits = evidence.flatMap(({ limits, steps }) => incompleteLimits(limits, steps));
@@ -136,7 +173,7 @@ export const runGate = (engine: Engine, config: GateConfig, model: () => Codebas
         outside: outside.length, outsidePlaces: outside.slice(0, 10).map(placeOf), stale,
       },
       funnel: scope?.result.trace ?? [],
-      gating: config.gating.includes(selector),
+      gating: gatingSelectors.has(selector),
       id: selector,
       ...(isScoped(rule) ? { ruleId: rule.id } : {}),
       incomplete: { evidence: evidenceLimits.length > 0, scope: scopeLimits.length > 0, target: targetLimits.length > 0 },
@@ -165,7 +202,7 @@ export const runGate = (engine: Engine, config: GateConfig, model: () => Codebas
   });
   const failures: string[] = rows.flatMap((row) => [
     ...(row.gating ? anchorFailures(row) : []),
-    ...(row.gating && row.findings.new > 0 ? [`${row.id}: ${String(row.findings.new)} new finding(s)`] : []),
+    ...(hasNewFindings(row) ? [`${row.id}: ${String(row.findings.new)} new finding(s)`] : []),
     ...(row.gating && row.minPopulation !== undefined && (row.population ?? 0) < row.minPopulation
       ? [`${row.id}: ${String(row.population)} subject(s), below the declared minimum ${String(row.minPopulation)}`] : []),
     ...((row.gating || config.failOn?.emptyTarget) && row.target?.count === 0 && !row.incomplete.target
@@ -178,7 +215,12 @@ export const runGate = (engine: Engine, config: GateConfig, model: () => Codebas
   ]);
   if (config.failOn?.stale === true && staleEntries.length > 0) failures.push(`baseline: ${String(staleEntries.length)} stale entr(ies)`);
   return {
-    baseline: config.baseline === undefined ? undefined : { entries: entries.length, file: config.baseline.file, stale: staleEntries },
+    baseline: config.baseline === undefined ? undefined : {
+      entries: entries.length,
+      file: config.baseline.file,
+      stale: staleEntries,
+      staleCount: staleEntries.length,
+    },
     coverage: measureCoverage(engine.graph, contributions),
     failures, rules: [...rows, ...unregistered], snapshot: engine.graph.snapshot,
     summary: { gating: rows.filter((row) => row.gating).length, rules: rows.length + unregistered.length, unregistered: unregistered.length },

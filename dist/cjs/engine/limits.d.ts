@@ -2,6 +2,7 @@
 import { type Step } from "./steps";
 import type { Entity, Limit, Relation } from "./schema";
 import type { Store } from "./store";
+export declare const familyProviders: (step: Step) => readonly string[] | undefined;
 /**
  * The providers whose facts a step can depend on: those of the set it works on; at the start, every provider, except
  * that a `files` glob only concerns providers with a source file it matches, so a failed Rust provider does not

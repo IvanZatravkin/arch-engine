@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { FactCatalog, FactKey } from "../querying";
 import type { FactProvenance, SnapshotFileSystem } from "../snapshot";
+import { STORE_CACHE_VERSION } from "../snapshot/store-cache";
 
 import { Store, type ProviderOutput } from "./store";
 import type { Entity, Limit, LimitScope, Relation } from "./schema";
@@ -24,7 +25,7 @@ export interface CachedProviderPayload {
 export type CachedCatalogEntries = readonly (readonly [string, readonly unknown[]])[];
 
 export interface CachedStorePayload {
-  readonly v: 6;
+  readonly v: typeof STORE_CACHE_VERSION;
   readonly key: string;
   readonly outputs: readonly CachedProviderPayload[];
   readonly catalogs: readonly CachedCatalogEntries[];
@@ -73,7 +74,7 @@ export const storeCacheKey = (
     fingerprint: provenance.snapshot.fingerprint,
     providers: providerKeys,
     root: provenance.snapshot.root,
-    v: 6,
+    v: STORE_CACHE_VERSION,
     ...(provenance.snapshot.captureDigests === undefined ? {} : {
       captureDigests: provenance.snapshot.captureDigests, revision: provenance.snapshot.revision, evidenceVersion: 1,
     }),
@@ -151,7 +152,7 @@ export const createMemoryStoreCache = (maxEntries = DEFAULT_MEMORY_LIMIT): Store
     },
     get(key) {
       const hit = entries.get(key);
-      if (hit === undefined) return undefined;
+      if (hit?.v !== STORE_CACHE_VERSION || hit.key !== key) return undefined;
       entries.delete(key);
       entries.set(key, hit);
       return hit;
@@ -224,7 +225,7 @@ export const buildStoreFromOutputs = (files: SnapshotFileSystem, outputs: readon
 };
 
 const hydratePayload = (files: SnapshotFileSystem, cacheKey: string, payload: CachedStorePayload): CachedStoreInstance | undefined => {
-  if (payload.v !== 6 || payload.key !== cacheKey) return undefined;
+  if (payload.v !== STORE_CACHE_VERSION || payload.key !== cacheKey) return undefined;
   try {
     const outputs = payload.outputs.map(deserialiseProviderOutput);
     const catalogs = payload.catalogs.map((entries) => catalogFromEntries(files.provenance, entries));
@@ -282,7 +283,7 @@ export const persistCachedStore = (
     catalogs: catalogEntries,
     key: cacheKey,
     outputs: outputs.map(serialiseProviderOutput),
-    v: 6,
+    v: STORE_CACHE_VERSION,
   };
   if (cache === undefined) {
     setProcessCachedPayload(cacheKey, payload);

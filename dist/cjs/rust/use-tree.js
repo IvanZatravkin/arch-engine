@@ -61,12 +61,14 @@ const expandUseTree = (node, prefix = []) => {
 const formatUsePath = (segments) => segments[0] === "::" ? `::${segments.slice(1).join("::")}` : segments.join("::");
 exports.formatUsePath = formatUsePath;
 const formatSpecifier = (segments, isWildcard) => isWildcard && segments.at(-1) === "*" ? (0, exports.formatUsePath)(segments.slice(0, -1)) : (0, exports.formatUsePath)(segments);
-const collectDeclsAndUses = (block, mod, inModuleScope = true, scopeKey = mod.id, inCfgTest = false) => {
+const collectDeclsAndUses = (block, mod, inModuleScope = true, scopeKey = mod.id, inCfgTest = false, onModuleItem) => {
     const blockCfgTest = inCfgTest || (0, exports.hasInnerCfgTest)(block);
     for (const { attributes, node: child } of (0, syntax_1.itemsOf)(block)) {
+        const itemCfgTest = blockCfgTest || attributes.some(syntax_1.isPositiveCfgTest);
+        if (inModuleScope)
+            onModuleItem?.(child, itemCfgTest);
         if (child.type === "mod_item")
             continue;
-        const itemCfgTest = blockCfgTest || attributes.some(syntax_1.isPositiveCfgTest);
         if (child.type === "macro_definition" && attributes.some((attr) => (0, syntax_1.attrPath)(attr) === "macro_export")) {
             const macroName = child.childForFieldName("name")?.text;
             if (macroName)
@@ -122,11 +124,8 @@ const collectDeclsAndUses = (block, mod, inModuleScope = true, scopeKey = mod.id
         collectDeclsAndUses(child, mod, false, child.type === "block" ? `${scopeKey}:${child.startPosition.row}:${child.startPosition.column}` : scopeKey, itemCfgTest);
     }
 };
-const visitModuleBlock = (block, cur, modNodes, inCfgTest = false) => {
-    const blockCfgTest = inCfgTest || (0, exports.hasInnerCfgTest)(block);
-    collectDeclsAndUses(block, cur, true, cur.id, blockCfgTest);
-    cur.rawCalls.push(...(0, call_paths_1.collectRawCallPaths)(block, cur.filePath, cur.id));
-    for (const { attributes, node: child } of (0, syntax_1.itemsOf)(block)) {
+const visitModuleBlock = (block, cur, modNodes, includeCalls, inCfgTest = false) => {
+    const visitModuleItem = (child, itemCfgTest) => {
         const macroNode = child.type === "macro_invocation" ? child
             : child.type === "expression_statement" && child.namedChildren[0]?.type === "macro_invocation" ? child.namedChildren[0] : undefined;
         if (macroNode !== undefined) {
@@ -138,15 +137,14 @@ const visitModuleBlock = (block, cur, modNodes, inCfgTest = false) => {
                     cur.unmodelledChildren.set(match[1], `macro-module at ${cur.filePath}:${macroNode.startPosition.row + 1}`);
                 }
             }
-            continue;
+            return;
         }
         if (child.type !== "mod_item")
-            continue;
+            return;
         const name = child.childForFieldName("name")?.text;
         const body = child.childForFieldName("body");
         if (!name || body === null)
-            continue;
-        const itemCfgTest = blockCfgTest || attributes.some(syntax_1.isPositiveCfgTest);
+            return;
         const inlineNode = {
             allReachableViaCfgTest: cur.allReachableViaCfgTest,
             children: new Map(), crateManifest: cur.crateManifest, enumVariants: new Map(), exportedMacros: new Set(), filePath: cur.filePath,
@@ -157,12 +155,17 @@ const visitModuleBlock = (block, cur, modNodes, inCfgTest = false) => {
         };
         cur.children.set(name, inlineNode);
         modNodes.set(inlineNode.id, inlineNode);
-        visitModuleBlock(body, inlineNode, modNodes, itemCfgTest);
-    }
+        visitModuleBlock(body, inlineNode, modNodes, includeCalls, itemCfgTest);
+    };
+    collectDeclsAndUses(block, cur, true, cur.id, inCfgTest, visitModuleItem);
+    if (includeCalls)
+        cur.rawCalls.push(...(0, call_paths_1.collectRawCallPaths)(block, cur.filePath, cur.id));
 };
-const buildModNodes = (modules) => {
+const buildModNodes = (modules, options = {}) => {
     const modNodes = new Map();
     const keyOf = (module) => `${module.rootId}\0${module.filePath}`;
+    const inlineModuleKeys = new Set(modules.flatMap(({ inlineChildren }) => inlineChildren.map(({ child }) => keyOf(child))));
+    const { includeCalls = true } = options;
     for (const module of modules) {
         modNodes.set(keyOf(module), {
             allReachableViaCfgTest: module.allReachableViaCfgTest,
@@ -175,14 +178,16 @@ const buildModNodes = (modules) => {
     }
     for (const module of modules) {
         const node = modNodes.get(keyOf(module));
-        if (module.parent !== undefined)
+        // Inline children point to their containing file here; inlineChildren below supplies the actual parent node.
+        if (module.parent !== undefined && !inlineModuleKeys.has(keyOf(module))) {
             node.parent = modNodes.get(keyOf(module.parent));
+        }
         for (const [name, child] of module.children) {
             const childNode = modNodes.get(keyOf(child));
             if (childNode !== undefined)
                 node.children.set(name, childNode);
         }
-        visitModuleBlock(module.tree, node, modNodes);
+        visitModuleBlock(module.tree, node, modNodes, includeCalls);
         for (const { child, inline, name } of module.inlineChildren) {
             const childNode = modNodes.get(keyOf(child));
             let owner = node;

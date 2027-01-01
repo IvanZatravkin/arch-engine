@@ -22,7 +22,11 @@ const entryLocation = (provider, file, entry) => {
     };
 };
 const moduleEntity = (target, modulesByFile) => target.kind === "module" ? modulesByFile.get(target.file) : undefined;
-const childModule = (base, name, files, roots, pathIndex) => (0, roots_1.resolvePythonModulePath)(1, name, base.kind === "module" ? base.file : `${base.dir}/__init__.py`, files, roots, pathIndex);
+const childModule = (base, name, files, roots, pathIndex) => {
+    const target = (0, roots_1.resolvePythonModulePath)(1, name, base.kind === "module" ? base.file : `${base.dir}/__init__.py`, files, roots, pathIndex);
+    return base.rootKind !== undefined && (target.kind === "module" || target.kind === "namespace")
+        ? { ...target, rootKind: base.rootKind } : target;
+};
 const resolvePythonImports = ({ files, extractedByFile, modulesByFile, declarationsByFile, provider, }) => {
     const roots = (0, roots_1.discoverPythonRoots)(files);
     const pathIndex = (0, roots_1.createPythonPathIndex)(files);
@@ -119,6 +123,8 @@ const resolvePythonImports = ({ files, extractedByFile, modulesByFile, declarati
         const { id, location } = entryLocation(provider, file, entry);
         const importedName = entry.importedName ?? entry.fullModulePath;
         const attrs = { names: [importedName] };
+        if ((target.kind === "module" || target.kind === "namespace") && target.rootKind !== undefined)
+            attrs.rootKind = target.rootKind;
         let to;
         let toText;
         let resolved = true;

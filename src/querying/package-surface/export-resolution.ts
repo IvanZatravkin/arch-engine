@@ -1,23 +1,19 @@
 /** Purpose: Resolve effective exports across local modules, including star conflicts and cycles. */
-import path from "node:path";
-
-import { Node, ts, type SourceFile } from "ts-morph";
-
-const relative = (value: string): string => value.replaceAll("\\", "/");
-const symbolIdentity = (node: Node, name: string, rootDirectory: string): string => {
-  const source = node.getSourceFile();
-  return `${relative(path.relative(rootDirectory, source.getFilePath()))}:${node.getSymbol()?.getName() ?? name}`;
-};
+import * as ts from "typescript7/ast";
+import type { Node, SourceFile } from "typescript7/ast";
+import { nameOf } from "../ts7-evidence/declarations";
+import type { PackageBindings } from "./bindings";
 
 const explicitExportNames = (source: SourceFile): Set<string> => {
   const names = new Set<string>();
-  for (const declaration of source.getExportDeclarations()) {
-    const namespace = declaration.getNamespaceExport();
-    if (namespace !== undefined) names.add(namespace.getName());
-    for (const specifier of declaration.getNamedExports()) names.add(specifier.getAliasNode()?.getText() ?? specifier.getName());
-  }
-  for (const statement of source.compilerNode.statements) {
-    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
+  for (const statement of source.statements) {
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals) names.add("default");
+    if (ts.isExportDeclaration(statement)) {
+      const clause = statement.exportClause;
+      if (clause && ts.isNamespaceExport(clause)) names.add(clause.name.text);
+      else if (clause) for (const item of clause.elements) names.add(item.name.text);
+    }
+    const modifiers = statement.getModifiers() ?? [];
     if (!modifiers.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) continue;
     if (modifiers.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword)) {
       names.add("default");
@@ -28,7 +24,7 @@ const explicitExportNames = (source: SourceFile): Set<string> => {
         const addBinding = (name: ts.BindingName): void => {
           if (ts.isIdentifier(name)) names.add(name.text);
           else for (const element of name.elements) {
-            if (!ts.isOmittedExpression(element)) addBinding(element.name);
+            if (element.name) addBinding(element.name);
           }
         };
         addBinding(declaration.name);
@@ -53,11 +49,11 @@ interface ExportModule {
   readonly ambiguous: Set<string>;
 }
 
-const addCandidates = (into: ExportCandidates, name: string, nodes: readonly Node[], rootDirectory: string): boolean => {
+const addCandidates = (into: ExportCandidates, name: string, nodes: readonly Node[], bindings: PackageBindings): boolean => {
   const candidates = into.get(name) ?? new Map<string, Node[]>();
   let changed = !into.has(name);
   for (const node of nodes) {
-    const identity = symbolIdentity(node, name, rootDirectory);
+    const identity = `${bindings.file(node.getSourceFile())}:${nameOf(node) ?? name}`;
     const declarations = candidates.get(identity) ?? [];
     if (!declarations.includes(node)) {
       declarations.push(node);
@@ -69,16 +65,16 @@ const addCandidates = (into: ExportCandidates, name: string, nodes: readonly Nod
   return changed;
 };
 
-const checkerExports = (source: SourceFile, rootDirectory: string): ExportCandidates => {
+const checkerExports = (source: SourceFile, bindings: PackageBindings): ExportCandidates => {
   const exports: ExportCandidates = new Map();
-  for (const [name, nodes] of source.getExportedDeclarations()) addCandidates(exports, name, nodes, rootDirectory);
+  for (const [name, nodes] of bindings.declarations(source)) addCandidates(exports, name, nodes, bindings);
   return exports;
 };
 
 const hasValueShadow = (candidates: ExportCandidateDeclarations | undefined): boolean =>
-  candidates !== undefined && [...candidates.values()].flat().some((node) => !Node.isSourceFile(node));
+  candidates !== undefined && [...candidates.values()].flat().some((node) => !ts.isSourceFile(node));
 
-export const inspectExportSurface = (entry: SourceFile, rootDirectory: string): {
+export const inspectExportSurface = (entry: SourceFile, bindings: PackageBindings): {
   readonly ambiguous: readonly { readonly filePath: string; readonly name: string }[];
   readonly files: readonly string[];
   readonly issues: readonly string[];
@@ -88,53 +84,50 @@ export const inspectExportSurface = (entry: SourceFile, rootDirectory: string): 
   const modules = new Map<SourceFile, ExportModule>();
   const visit = (source: SourceFile): void => {
     if (modules.has(source)) return;
-    const filePath = relative(path.relative(rootDirectory, source.getFilePath()));
+    const filePath = bindings.file(source);
     files.add(filePath);
-    if (source.compilerNode.statements.some((statement) => ts.isExportAssignment(statement) && statement.isExportEquals))
+    if (source.statements.some((statement) => ts.isExportAssignment(statement) && statement.isExportEquals))
       issues.add(`${filePath} uses unsupported export =`);
 
     const module: ExportModule = { explicit: explicitExportNames(source), named: [], namespaces: [], stars: [], unresolvedStars: [], exports: new Map(), ambiguous: new Set() };
     modules.set(source, module);
-    for (const declaration of source.getExportDeclarations()) {
-      const specifier = declaration.getModuleSpecifierValue();
-      if (specifier === undefined) continue;
-      const target = declaration.getModuleSpecifierSourceFile();
-      const named = declaration.getNamedExports();
+    for (const declaration of source.statements) {
+      if (!ts.isExportDeclaration(declaration) || !declaration.moduleSpecifier ||
+        !ts.isStringLiteralLikeNode(declaration.moduleSpecifier)) continue;
+      const specifier = declaration.moduleSpecifier.text;
+      const target = bindings.target(declaration);
+      const clause = declaration.exportClause;
       if (target === undefined) {
         // Named and namespace forms are reported by the name they expose; a bare star has none.
-        if (named.length === 0 && declaration.getNamespaceExport() === undefined)
+        if (!clause)
           module.unresolvedStars.push(`${filePath} has an unresolved re-export ${specifier}`);
         continue;
       }
-      if (named.length > 0) {
-        for (const item of named) {
-          const imported = item.getName();
-          const exported = item.getAliasNode()?.getText() ?? imported;
-          const targetDeclarations = target.getExportedDeclarations().get(imported);
-          const targetSymbol = target.getExportSymbols().find((symbol) => symbol.getName() === imported);
-          const missingAlias = targetSymbol !== undefined && (targetSymbol.getFlags() & ts.SymbolFlags.Alias) !== 0 &&
-            (targetSymbol.getAliasedSymbol()?.getDeclarations()?.length ?? 0) === 0;
-          const missing = targetDeclarations === undefined || targetDeclarations.length === 0 || missingAlias
+      if (clause && ts.isNamedExports(clause)) {
+        for (const item of clause.elements) {
+          const imported = (item.propertyName ?? item.name).text;
+          const exported = item.name.text;
+          const missing = !bindings.declarations(target).get(imported)?.length
             ? `${filePath} re-exports missing name ${imported} from ${specifier}`
             : undefined;
           module.named.push({ exported, imported, missing, target });
-          const declarations = source.getExportedDeclarations().get(exported);
-          if (declarations !== undefined) addCandidates(module.exports, exported, declarations, rootDirectory);
+          const declarations = bindings.declarations(source).get(exported);
+          if (declarations !== undefined) addCandidates(module.exports, exported, declarations, bindings);
         }
-      } else if (declaration.getNamespaceExport() === undefined) {
+      } else if (!clause) {
         module.stars.push(target);
       } else {
-        module.namespaces.push({ name: declaration.getNamespaceExport()!.getName(), source: target });
+        module.namespaces.push({ name: clause.name.text, source: target });
       }
-      if (!target.isInNodeModules()) visit(target);
+      if (!bindings.external(target)) visit(target);
     }
-    const checker = checkerExports(source, rootDirectory);
+    const checker = checkerExports(source, bindings);
     for (const name of module.explicit) if (!module.exports.has(name)) {
       const declarations = checker.get(name);
       if (declarations !== undefined) module.exports.set(name, declarations);
     }
     for (const [name, declarations] of checker) for (const nodes of declarations.values()) for (const node of nodes) {
-      if (!Node.isSourceFile(node) || node.isInNodeModules()) continue;
+      if (!ts.isSourceFile(node) || bindings.external(node)) continue;
       module.namespaces.push({ name, source: node });
       visit(node);
     }
@@ -146,10 +139,10 @@ export const inspectExportSurface = (entry: SourceFile, rootDirectory: string): 
   while (changed) {
     changed = false;
     for (const module of modules.values()) for (const target of module.stars) {
-      const targetExports = modules.get(target)?.exports ?? checkerExports(target, rootDirectory);
+      const targetExports = modules.get(target)?.exports ?? checkerExports(target, bindings);
       for (const [name, candidates] of targetExports) {
         if (name === "default" || module.explicit.has(name)) continue;
-        changed = addCandidates(module.exports, name, [...candidates.values()].flat(), rootDirectory) || changed;
+        changed = addCandidates(module.exports, name, [...candidates.values()].flat(), bindings) || changed;
       }
     }
   }
@@ -185,7 +178,7 @@ export const inspectExportSurface = (entry: SourceFile, rootDirectory: string): 
   const followed = new Set<string>();
   const followName = (source: SourceFile, name: string): void => {
     const module = modules.get(source);
-    const key = `${source.getFilePath()}\u0000${name}`;
+    const key = `${source.fileName}\u0000${name}`;
     if (module === undefined || followed.has(key)) return;
     followed.add(key);
     if (module.explicit.has(name)) {
@@ -233,7 +226,7 @@ export const inspectExportSurface = (entry: SourceFile, rootDirectory: string): 
   };
   visitNamespaces(entry);
   for (const [source, module] of modules) {
-    const filePath = relative(path.relative(rootDirectory, source.getFilePath()));
+    const filePath = bindings.file(source);
     for (const name of module.ambiguous) {
       ambiguous.push({ filePath, name });
       if (source === entry || namespaceReachable.has(source)) issues.add(`${filePath} has ambiguous star export ${name}`);

@@ -115,6 +115,7 @@ const rust = (options) => ({
         moduleKinds: options.moduleKinds,
         name: "rust",
         parserKey: options.parserKey,
+        selectionVersion: source_globs_1.SOURCE_SELECTION_VERSION,
     }),
     name: "rust",
     sourceGlobs: options.globs ?? provider_1.providerGlobs.rust,

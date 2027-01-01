@@ -73,9 +73,11 @@ export type PyModuleTarget = {
     readonly kind: "module";
     readonly file: string;
     readonly isPackage: boolean;
+    readonly rootKind?: "script-folder";
 } | {
     readonly kind: "namespace";
     readonly dir: string;
+    readonly rootKind?: "script-folder";
 } | {
     readonly kind: "external";
     readonly specifier: string;

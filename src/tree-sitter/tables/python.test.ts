@@ -5,7 +5,6 @@ import { Language } from "web-tree-sitter";
 import { openEngine } from "../../engine";
 import { snapshotFromFiles } from "../../snapshot";
 import { createTreeSitterProvider, grammarWasmPath, loadTreeSitterLanguage } from "../index";
-
 import { PYTHON_TREE_SITTER_TABLE, TREE_SITTER_TABLES } from "./index";
 
 const pythonWasmPath = grammarWasmPath("python");
@@ -35,6 +34,39 @@ describe("tree-sitter tables compilation", () => {
 });
 
 describe("Python table extraction", () => {
+  it("marks top-level Python exports from static __all__ and falls back for dynamic or nested writes", () => {
+    const engine = engineOf({
+      "static.py": [
+        "__all__ = [",
+        "    'public', # comments do not invalidate the static list",
+        "    'also_public',",
+        "]",
+        "def public(): pass",
+        "def also_public(): pass",
+        "def outside(): pass",
+        "def _hidden(): pass",
+        "def outer():",
+        "    def nested(): pass",
+      ].join("\n"),
+      "tuple.py": "__all__ = ('tuple_public',)\ndef tuple_public(): pass\ndef tuple_hidden(): pass\n",
+      "dynamic.py": "__all__ = make_exports()\ndef visible(): pass\ndef _hidden(): pass\n",
+      "conditional.py": "if flag:\n    __all__ = ['conditional']\ndef conditional(): pass\n",
+    });
+    const declarations = (file: string, exported: boolean) => engine.query().files(file)
+      .declarations({ exported }).all();
+    const staticPublic = declarations("static.py", true);
+    const staticPrivate = declarations("static.py", false);
+    expect(staticPublic.items.map(({ name }) => name)).toEqual(["public", "also_public"]);
+    expect(staticPrivate.items.map(({ name }) => name)).toEqual(expect.arrayContaining(["__all__", "outside", "_hidden", "outer", "nested"]));
+    expect(declarations("tuple.py", true).items.map(({ name }) => name)).toEqual(["tuple_public"]);
+    expect(declarations("tuple.py", false).items.map(({ name }) => name)).toEqual(expect.arrayContaining(["tuple_hidden"]));
+    expect(declarations("dynamic.py", true).items.map(({ name }) => name)).toEqual(["visible"]);
+    expect(declarations("dynamic.py", false).items.map(({ name }) => name)).toEqual(expect.arrayContaining(["_hidden"]));
+    expect(declarations("conditional.py", true).items.map(({ name }) => name)).toEqual(["conditional"]);
+    expect(declarations("conditional.py", false).items).toEqual([]);
+    expect([staticPublic, staticPrivate].map(({ limits }) => limits)).toEqual([[], []]);
+  });
+
   it("extracts decorated classes/methods, bare-annotated fields, nested functions, constants, and skips tuple unpacks", () => {
     const engine = engineOf({
       "app.py": [

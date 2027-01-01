@@ -19,6 +19,8 @@ const normaliseTreeSitter = (provider, fileFacts, universe, files, resolver) => 
     const relations = [];
     const limits = [];
     const limitFamilies = new Map();
+    const limitScopes = new Map();
+    const orphanReceiverMethods = [];
     const parseErrorFamilies = resolver === undefined
         ? PARSE_ERROR_FAMILIES
         : [...new Set([...PARSE_ERROR_FAMILIES, ...resolver.collectedFamilies])];
@@ -28,7 +30,22 @@ const normaliseTreeSitter = (provider, fileFacts, universe, files, resolver) => 
             entities.push(moduleEntity(provider, file));
     }
     const modules = new Map(entities.map((entity) => [entity.location.file, entity]));
-    for (const { error, facts, file } of fileFacts) {
+    const goTypes = new Map();
+    if (provider === "go") {
+        for (const { facts, file, packageName } of fileFacts) {
+            if (packageName === undefined)
+                continue;
+            for (const fact of facts) {
+                if (fact.kind !== "definition" || fact.entityKind !== "declaration" || fact.parent !== undefined || fact.subkind !== "type")
+                    continue;
+                const key = `${node_path_1.default.posix.dirname(file)}\0${packageName}\0${fact.name}`;
+                const declarations = goTypes.get(key) ?? [];
+                declarations.push(fact);
+                goTypes.set(key, declarations);
+            }
+        }
+    }
+    for (const { error, facts, file, packageName } of fileFacts) {
         if (error !== undefined) {
             const limit = { detail: error, kind: "parse-error", location: { file }, provider };
             limits.push(limit);
@@ -49,10 +66,29 @@ const normaliseTreeSitter = (provider, fileFacts, universe, files, resolver) => 
                 entities.push({
                     ...(fact.entityKind === "member" ? { attrs: { qualifiedName: fact.qualifiedName } } : {}),
                     certainty: "syntax", id, kind: fact.entityKind, location: fact.location, name: fact.name,
+                    ...(fact.exported === undefined ? {} : { exported: fact.exported }),
                     provider, qualifiedName: fact.qualifiedName, subkind: fact.subkind,
                 });
                 let fromId = fact.parent === undefined ? undefined : parentEntityId(provider, file, fact.parent);
-                if (fromId === undefined && fact.ownerName !== undefined) {
+                if (fromId === undefined && fact.ownerName !== undefined && provider === "go") {
+                    const key = packageName === undefined ? undefined : `${node_path_1.default.posix.dirname(file)}\0${packageName}\0${fact.ownerName}`;
+                    const packageOwners = key === undefined
+                        ? (topLevelByName.get(fact.ownerName) ?? []).filter(({ subkind }) => subkind === "type")
+                        : goTypes.get(key) ?? [];
+                    const ownerIds = packageOwners.map((owner) => (0, schema_1.idOf)(provider, owner.entityKind, owner.location.file, owner.qualifiedName, owner.location.line, owner.location.column));
+                    if (packageOwners.length === 1) {
+                        fromId = ownerIds[0];
+                    }
+                    else {
+                        const limit = {
+                            detail: `Go receiver method '${fact.ownerName}.${fact.name}' in '${file}' has no unique receiver declaration in its package directory`,
+                            kind: "not-collected", location: fact.location, provider,
+                        };
+                        limits.push(limit);
+                        orphanReceiverMethods.push({ file, limit, owners: ownerIds });
+                    }
+                }
+                else if (fromId === undefined && fact.ownerName !== undefined) {
                     const owners = topLevelByName.get(fact.ownerName);
                     if (owners?.length === 1) {
                         const owner = owners[0];
@@ -84,9 +120,27 @@ const normaliseTreeSitter = (provider, fileFacts, universe, files, resolver) => 
             }
         }
     }
+    for (const { file, limit, owners } of orphanReceiverMethods) {
+        const subjects = [...owners];
+        const module = modules.get(file);
+        if (module)
+            subjects.push(module.id);
+        limitScopes.set(limit, { families: ["member"], subjects });
+    }
     const resolverOutput = resolver?.resolve({ files, fileFacts, entities, modulesByFile: modules, provider });
-    if (resolverOutput !== undefined)
+    if (resolverOutput !== undefined) {
         relations.push(...resolverOutput.relations);
+        for (const relation of resolverOutput.relations) {
+            if (relation.kind !== "imports" || relation.resolved || relation.external === true)
+                continue;
+            const limit = {
+                detail: typeof relation.attrs?.detail === "string" ? relation.attrs.detail : `unresolved import '${relation.toText ?? ""}'`,
+                kind: "unresolved-import", location: relation.location, provider, relation: "imports",
+            };
+            limits.push(limit);
+            limitFamilies.set(limit, ["imports"]);
+        }
+    }
     return {
         collected: new Set([
             ...COLLECTED_FAMILIES,
@@ -95,6 +149,7 @@ const normaliseTreeSitter = (provider, fileFacts, universe, files, resolver) => 
         ]),
         entities,
         limitFamilies,
+        limitScopes,
         limits,
         provider,
         relations,

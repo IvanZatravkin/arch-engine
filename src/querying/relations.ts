@@ -4,17 +4,19 @@ import path from "node:path";
 import type { ConsumerEdgeFact, SourceDirectoryFact, SourceTreeFacts } from "./index";
 
 const ancestorsOf = (directory: string): string[] => {
+  if (directory === "" || directory === ".") return [];
   const result: string[] = [];
   let parent = path.posix.dirname(directory);
   while (parent !== ".") {
     result.push(parent);
     parent = path.posix.dirname(parent);
   }
+  result.push(".");
   return result;
 };
 
-const isWithin = (pathName: string, directory: string): boolean =>
-  pathName === directory || pathName.startsWith(`${directory}/`);
+export const isWithin = (pathName: string, directory: string): boolean =>
+  directory === "." || pathName === directory || pathName.startsWith(`${directory}/`);
 
 export class GraphRelations {
   private readonly directories: ReadonlyMap<string, SourceDirectoryFact>;
@@ -79,8 +81,9 @@ export class GraphRelations {
   }
 
   parent(directory: string): string | undefined {
+    if (directory === "" || directory === ".") return undefined;
     const parent = path.posix.dirname(directory);
-    return parent === "." || !this.directories.has(parent) ? undefined : parent;
+    return !this.directories.has(parent) ? undefined : parent;
   }
 
   ancestors(directory: string): readonly string[] {
@@ -99,13 +102,12 @@ export class GraphRelations {
   }
 
   commonAncestor(left: string, right: string): string | undefined {
-    const leftParts = left.split("/");
-    const rightParts = right.split("/");
+    const leftParts = left === "." ? [] : left.split("/");
+    const rightParts = right === "." ? [] : right.split("/");
     const length = Math.min(leftParts.length, rightParts.length);
     let index = 0;
     while (index < length && leftParts[index] === rightParts[index]) index += 1;
-    if (index === 0) return undefined;
-    const candidate = leftParts.slice(0, index).join("/");
+    const candidate = index === 0 ? "." : leftParts.slice(0, index).join("/");
     return this.directories.has(candidate) ? candidate : undefined;
   }
 

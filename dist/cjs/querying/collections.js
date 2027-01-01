@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DirectoryCollection = exports.EdgeCollection = exports.ClassCollection = exports.ModuleCollection = exports.FactCollection = void 0;
 /** Purpose: Provide small composable read-only collections for semantic facts. */
 const index_1 = require("./index");
+const relations_1 = require("./relations");
 class FactCollection {
     items;
     constructor(items) {
@@ -42,7 +43,7 @@ class ModuleCollection extends FactCollection {
         return new ModuleCollection(this.items.filter(({ kind }) => (0, index_1.isRuntimeModule)(kind)));
     }
     inDirectory(directory) {
-        return new ModuleCollection(this.items.filter(({ filePath }) => filePath === directory || filePath.startsWith(`${directory}/`)));
+        return new ModuleCollection(this.items.filter(({ filePath }) => (0, relations_1.isWithin)(filePath, directory)));
     }
 }
 exports.ModuleCollection = ModuleCollection;
@@ -54,7 +55,7 @@ class ClassCollection extends FactCollection {
         return new ClassCollection(this.items.filter(({ exported }) => exported));
     }
     inDirectory(directory) {
-        return new ClassCollection(this.items.filter(({ filePath }) => filePath === directory || filePath.startsWith(`${directory}/`)));
+        return new ClassCollection(this.items.filter(({ filePath }) => (0, relations_1.isWithin)(filePath, directory)));
     }
 }
 exports.ClassCollection = ClassCollection;
@@ -75,7 +76,7 @@ class EdgeCollection extends FactCollection {
 exports.EdgeCollection = EdgeCollection;
 class DirectoryCollection extends FactCollection {
     under(directory) {
-        return new DirectoryCollection(this.items.filter(({ directoryPath }) => directoryPath === directory || directoryPath.startsWith(`${directory}/`)));
+        return new DirectoryCollection(this.items.filter(({ directoryPath }) => (0, relations_1.isWithin)(directoryPath, directory)));
     }
 }
 exports.DirectoryCollection = DirectoryCollection;

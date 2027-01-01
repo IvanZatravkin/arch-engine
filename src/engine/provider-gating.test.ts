@@ -1,10 +1,13 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { defineFactKey, type ReviewSourceTree, sourceTreeFactsKey } from "../querying";
-import { snapshotFromFiles } from "../snapshot";
+import { snapshotFromFiles, type FactProvenance } from "../snapshot";
 import { withArchitectureFixture } from "../testing";
 import { loadParser } from "./navigation.fixture";
 import { openEngine, rust, typescript } from "./open";
+import { Query } from "./query";
+import type { Entity } from "./schema";
+import { Store } from "./store";
 
 describe("TypeScript provider excludePaths", () => {
   it("excludes glob matches from modules and compiler resolution", () => {
@@ -199,5 +202,93 @@ describe("TypeScript provider review-evidence gating", () => {
     });
 
     expect(engine.facts(key)).toEqual(["Widget"]);
+  });
+});
+
+describe("query provider filtering", () => {
+  it("keeps CPU and history evidence limits after joining and filtering the subject provider", () => {
+    const engine = openEngine(snapshotFromFiles({
+      "tsconfig.json": "{}",
+      "src/a.ts": "export function run() {}",
+    }), { providers: [typescript({ tsconfig: "tsconfig.json" })] });
+
+    for (const [kind, join, provider] of [
+      ["cpu-profile-by-function", "declaration", "cpu-profile"],
+      ["git-history-by-file", "head-file", "git-history"],
+    ] as const) {
+      const result = engine.fromJSON([
+        ["extensions", { kind }], ["join", join], ["provider", "typescript"],
+      ]).expect(0);
+      expect([result.count, result.ok]).toEqual([0, false]);
+      expect(result.limits).toContainEqual(expect.objectContaining({ kind: "not-collected", provider }));
+    }
+  });
+
+  it("retains crate filtering for each owner and for the existing single-owner value", () => {
+    const provenance: FactProvenance = {
+      dependencyTypes: "off", limits: [],
+      snapshot: { fingerprint: "crate-filter", label: "crate-filter", root: "/repo", source: "memory" },
+    };
+    const module = (file: string, crate: string | readonly string[]): Entity => ({
+      attrs: { crate }, certainty: "syntax", id: `rust:module:${file}`, kind: "module",
+      location: { column: 1, file, line: 1 }, name: file, provider: "rust", subkind: "source",
+    });
+    const store = new Store([{
+      collected: new Set(["crates", "module"]), entities: [module("a.rs", "a"), module("b.rs", "b"), module("shared.rs", ["a", "b"])],
+      limits: [], provider: "rust", relations: [], universe: ["a.rs", "b.rs", "shared.rs"],
+    }], provenance);
+    const query = new Query(store);
+
+    expect(query.files({ crate: "a" }).all().items.map(({ location }) => location.file)).toEqual(["a.rs", "shared.rs"]);
+    expect(query.files({ crate: "b" }).all().items.map(({ location }) => location.file)).toEqual(["b.rs", "shared.rs"]);
+  });
+
+  it("keeps unresolved imports readable at the site and incomplete through typed, generic, and JSON target traversal", () => {
+    const engine = openEngine(snapshotFromFiles({
+      "tsconfig.json": "{}",
+      "src/a.ts": "import { Missing } from 'missing'; export const value = Missing;",
+    }), { providers: [typescript({ tsconfig: "tsconfig.json" })] });
+    const site = engine.query().sites({ kind: "import", text: "missing" });
+
+    expect(site.one().text).toBe("missing");
+    for (const result of [site.targets({ kind: "imports" }).expect(1), site.targets().expect(1)]) {
+      expect([result.count, result.ok]).toEqual([1, false]);
+      expect(result.limits).toContainEqual(expect.objectContaining({ kind: "unresolved-import" }));
+    }
+    expect(engine.fromJSON([["sites", { kind: "import", text: "missing" }], ["targets", { kind: "imports" }]]).expect(1).ok).toBe(false);
+  });
+
+  it("uses each target step's producer when checking import resolution", () => {
+    const engine = openEngine(snapshotFromFiles({
+      "tsconfig.json": "{}",
+      "src/a.ts": "import { Missing } from 'missing';\nexport function run() {}\nrun();",
+    }), { providers: [typescript({ tsconfig: "tsconfig.json" })] });
+    const calls = engine.query().sites({ kind: "call" });
+    const results = [
+      engine.query().sites({ kind: "import", text: "missing" }).targets().sites({ kind: "call" }).expect(0),
+      calls.files().sites({ kind: "import", text: "missing" }).targets().expect(1),
+      calls.targets().expect(1),
+      engine.query().files("src/a.ts").declarations({ name: "run" }).targets().expect(0),
+    ];
+    expect(results.map(({ count, ok, limits }) => [count, ok, limits.some(({ kind }) => kind === "unresolved-import")]))
+      .toEqual([[0, false, true], [1, false, true], [1, true, false], [0, true, false]]);
+  });
+
+  it("keeps unresolved use evidence after a later call-site step", () => {
+    const provenance: FactProvenance = {
+      dependencyTypes: "off", limits: [], snapshot: { fingerprint: "use-target", label: "use-target", root: "/repo", source: "memory" },
+    };
+    const site: Entity = {
+      certainty: "syntax", id: "rust:site:src/lib.rs#use@1:1", kind: "site", location: { column: 1, file: "src/lib.rs", line: 1 },
+      provider: "rust", subkind: "use", text: "crate::missing",
+    };
+    const store = new Store([{
+      collected: new Set(["imports", "relation:calls", "site:call", "site:use"]), entities: [site],
+      limits: [{ detail: "use target was not found", kind: "unresolved-use", location: { file: "src/lib.rs", line: 1 }, provider: "rust" }],
+      provider: "rust", relations: [], universe: ["src/lib.rs"],
+    }], provenance);
+    const result = new Query(store).sites({ kind: "use" }).targets().sites({ kind: "call" }).expect(0);
+
+    expect([result.count, result.ok, result.limits.some(({ kind }) => kind === "unresolved-use")]).toEqual([0, false, true]);
   });
 });

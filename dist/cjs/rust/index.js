@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createRustSyntaxQuery = exports.createRustSourceTreeQuery = exports.collectRustParseLimits = exports.rustSyntaxFactsKey = exports.rustArchitectureFactsKey = exports.createRustArchitectureQuery = exports.collectRustArchitectureFacts = exports.collectRustCrateTree = exports.rustParserWasmPath = exports.RUST_PARSER_ASSET = void 0;
+exports.createRustSyntaxQuery = exports.createRustSourceTreeQuery = exports.collectRustParseLimits = exports.rustSyntaxFactsKey = exports.cachedRustParser = exports.rustArchitectureFactsKey = exports.createRustArchitectureQuery = exports.collectRustArchitectureFacts = exports.collectRustCrateTree = exports.rustParserWasmPath = exports.RUST_PARSER_ASSET = void 0;
 /**
  * Purpose: Provide Rust source facts for architecture rules, read from tree-sitter syntax trees.
  *
@@ -25,6 +25,8 @@ var architecture_1 = require("./architecture");
 Object.defineProperty(exports, "collectRustArchitectureFacts", { enumerable: true, get: function () { return architecture_1.collectRustArchitectureFacts; } });
 Object.defineProperty(exports, "createRustArchitectureQuery", { enumerable: true, get: function () { return architecture_1.createRustArchitectureQuery; } });
 Object.defineProperty(exports, "rustArchitectureFactsKey", { enumerable: true, get: function () { return architecture_1.rustArchitectureFactsKey; } });
+var syntax_2 = require("./syntax");
+Object.defineProperty(exports, "cachedRustParser", { enumerable: true, get: function () { return syntax_2.cachedRustParser; } });
 /** Key of the facts read by `createRustSyntaxQuery`. */
 exports.rustSyntaxFactsKey = (0, querying_1.defineFactKey)("rust-syntax");
 const collectRustParseLimits = (parser, context) => context.sourceModules.flatMap(({ filePath }) => {

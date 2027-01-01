@@ -35,7 +35,7 @@ export type { RustCrateRootKind, RustUseResolution, RustUseSiteFact } from "../q
 export type { RustCallResolutionFact } from "./call-resolution";
 
 export { type RustStringLiteralFact, type RustSyntaxFact, type RustTestModuleFact } from "./facts";
-export { type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
+export { cachedRustParser, type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
 
 /** Key of the facts read by `createRustSyntaxQuery`. */
 export const rustSyntaxFactsKey = defineFactKey<RustSyntaxFact>("rust-syntax");

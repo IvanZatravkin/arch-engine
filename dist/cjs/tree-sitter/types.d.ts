@@ -67,6 +67,7 @@ export interface TreeSitterDefinitionFact {
     readonly subkind: string;
     readonly name: string;
     readonly qualifiedName: string;
+    readonly exported?: boolean;
     readonly location: Location;
     readonly parent?: TreeSitterParentRef;
     readonly ownerName?: string;
@@ -83,6 +84,7 @@ export interface TreeSitterSiteFact {
 export type TreeSitterFact = TreeSitterDefinitionFact | TreeSitterSiteFact;
 export interface TreeSitterFileFacts {
     readonly file: string;
+    readonly packageName?: string;
     readonly facts: readonly TreeSitterFact[];
     readonly error?: string;
     readonly resolverData?: unknown;

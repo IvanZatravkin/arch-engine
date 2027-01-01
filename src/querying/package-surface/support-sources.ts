@@ -51,7 +51,7 @@ export const packageSupportSources = (config: PackageSurfaceQueryConfig, files: 
     ...targetsOf(record.typesVersions),
   ];
   const packageRoot = path.posix.dirname(manifest) === "." ? "" : path.posix.dirname(manifest);
-  const root = path.posix.normalize(path.posix.join(packageRoot, config.authoredRoot));
+  const root = path.posix.normalize(path.posix.join(packageRoot, relative(config.authoredRoot)));
   const selected = new Set<string>();
   const capturedFiles = files.listFiles().filter((file) => files.text(file) !== undefined && !nodeModulesSegment.test(file));
   for (const target of declarations) {

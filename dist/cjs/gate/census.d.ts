@@ -15,7 +15,7 @@ export interface AnchorRow {
     readonly location?: Location;
     readonly limits: readonly Limit[];
 }
-export type Flag = AnchorFailure | "unregistered" | "undeclared" | "incomplete" | "empty-scope" | "empty-target" | "below-min-population" | "outside-scope" | "stale" | "fully-baselined" | "report-only" | "ok";
+export type Flag = AnchorFailure | "unregistered" | "undeclared" | "incomplete" | "empty-scope" | "empty-target" | "below-min-population" | "outside-scope" | "new-findings" | "stale" | "fully-baselined" | "report-only" | "ok";
 export declare const FLAGS: readonly Flag[];
 export interface RuleRow {
     readonly id: string;
@@ -62,6 +62,8 @@ export interface Census {
     readonly baseline?: {
         readonly file: string;
         readonly entries: number;
+        /** Total stale entries before `limitCensus` cuts `stale`. */
+        readonly staleCount?: number;
         readonly stale: readonly BaselineEntry[];
     };
     /** Totals over every rule, whatever the limit cut from `rules`. */

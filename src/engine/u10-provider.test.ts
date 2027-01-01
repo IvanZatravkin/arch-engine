@@ -1,15 +1,14 @@
 import { describe, expect, it } from "@jest/globals";
-import { ts } from "ts-morph";
 
-import { defineFactKey, type ReviewSourceTree, sourceTreeFactsKey } from "../querying";
+import { defineFactKey, queryingContractVersion, requireQuerySession, type ReviewSourceTree, sourceTreeFactsKey } from "../querying";
 import { snapshotFromFiles } from "../snapshot";
 import { QueryError } from "./errors";
 import { isProviderSource, openEngine, readLimits, typescript } from "./open";
 
 describe("TypeScript provider composition", () => {
-  it("passes the collected tree, compiler, source identities and canonical syntactic diagnostic files to extensions", () => {
+  it("passes the collected tree, shared session, source identities and canonical syntactic diagnostic files to extensions", () => {
     const key = defineFactKey<{
-      readonly compilerMatch: boolean;
+      readonly sessionMatch: boolean;
       readonly hasModule: boolean;
       readonly sourcePath: string | undefined;
       readonly syntacticDiagnostics: readonly string[];
@@ -23,9 +22,14 @@ describe("TypeScript provider composition", () => {
         extensions: [{
           key,
           collect: (context) => {
+            const session = requireQuerySession(context);
             const source = context.typescript?.sourceFor("src/a.ts");
+            expect(queryingContractVersion).toBe(2);
+            expect("project" in context).toBe(false);
+            expect("compiler" in context.typescript!).toBe(false);
+            expect(session.ast.isVariableStatement(source!.statements[0]!)).toBe(true);
             return [{
-              compilerMatch: context.typescript?.compiler === ts,
+              sessionMatch: context.typescript?.session === session && source === session.sourceFor("src/a.ts"),
               hasModule: context.typescript?.tree.modules.some(({ filePath }) => filePath === "src/a.ts") === true,
               sourcePath: source === undefined ? undefined : context.typescript?.pathOf(source),
               syntacticDiagnostics: [...(context.typescript?.syntacticDiagnostics ?? [])],
@@ -36,7 +40,7 @@ describe("TypeScript provider composition", () => {
     });
 
     expect(engine.facts(key)).toEqual([{
-      compilerMatch: true,
+      sessionMatch: true,
       hasModule: true,
       sourcePath: "src/a.ts",
       syntacticDiagnostics: ["src/broken.ts"],
@@ -68,7 +72,7 @@ describe("TypeScript provider composition", () => {
 
     expect(engine.facts(sourceTreeFactsKey)[0]?.modules.map(({ filePath }) => filePath)).toEqual(["src/a.ts"]);
     expect(engine.facts(sourceTreeFactsKey)[0]?.unresolvedImports).toEqual([
-      { filePath: "src/a.ts", kind: "import", line: 1, specifier: "./private" },
+      { filePath: "src/a.ts", kind: "import", line: 1, specifier: "./private", typeOnly: false },
     ]);
   });
 

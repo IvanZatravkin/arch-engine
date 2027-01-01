@@ -15,8 +15,20 @@ const hintFor = (step) => {
     }
 };
 const EXTENSION_RELATIONS = new Set(["extension-link", "exposes", "entry-module", "style-origin"]);
-const checksUseResolution = (steps) => steps.some(([name, arg]) => name === "imports" || name === "importedBy" || name === "reachable" ||
-    (name === "sources" && (arg?.kind === undefined || !EXTENSION_RELATIONS.has(arg.kind))));
+const FILTER_STEPS = new Set(["where", "provider", "orderBy", "limit"]);
+const canProduceImportSites = (step) => step?.[0] === "sites" &&
+    (step[1]?.kind === undefined || step[1]?.kind === "import" || step[1]?.kind === "use");
+const checksUseResolution = (steps) => steps.some((step, index) => {
+    const [name, arg] = step;
+    const relation = arg;
+    const producer = name === "targets"
+        ? steps.slice(0, index).reverse().find(([previous]) => !FILTER_STEPS.has(previous))
+        : undefined;
+    return name === "imports" || name === "importedBy" || name === "reachable" ||
+        (name === "targets" && (relation?.kind === "imports" || relation?.kind === "re-exports" ||
+            (relation?.kind === undefined && canProduceImportSites(producer)))) ||
+        (name === "sources" && (relation?.kind === undefined || !EXTENSION_RELATIONS.has(relation.kind)));
+});
 const blockingLimits = (steps, limits) => {
     const resolution = checksUseResolution(steps);
     return limits.filter(({ kind }) => kind === "not-collected" || kind === "uncaptured" || kind === "parse-error" || kind === "unresolved-call" ||

@@ -1,7 +1,7 @@
 /** Purpose: Define the typed, verdict-free facts exposed by the query engine. */
-import type { Project } from "ts-morph";
 import type { FactProvenance, SnapshotFileSystem } from "../snapshot";
 import type { SourceModuleInput, SourceTreeFacts } from "./source-tree-facts";
+import type { QuerySession } from "./ts7-session";
 import type { TypeScriptCollection } from "./typescript-evidence";
 declare const factType: unique symbol;
 export interface FactKey<TFact> {
@@ -26,7 +26,7 @@ export interface QueryContext {
         name: string;
         root: string;
     }[];
-    readonly project: Project | undefined;
+    readonly session?: QuerySession;
     /** Canonical TypeScript observations and declaration identity for this collection. */
     readonly typescript?: TypeScriptCollection;
     readonly rootDirectory: string;
@@ -52,8 +52,9 @@ export interface FactCatalog {
     read<TFact>(key: FactKey<TFact>): readonly TFact[];
 }
 export declare const defineFactKey: <TFact>(id: string) => FactKey<TFact>;
-/** Require compiler access in a typed query; tree-only runs deliberately have no Project. */
-export declare const requireQueryProject: (context: QueryContext) => Project;
+export declare const queryingContractVersion = 2;
+export { requireQuerySession, type QuerySession } from "./ts7-session";
+export type { CompilerDiagnostic, CompilerSignature, CompilerSymbol, CompilerType, SignatureParts, SymbolLocation, TypeGroup, TypeLocation, TypeMembers, } from "./ts7-session-semantics";
 export type { SourceModuleKind } from "./source-tree";
 export type { ClassFact, ConsumerEdgeFact, DeclarationRef, ExportFact, InheritanceFact, ObjectMapEntryFact, ObjectMapFact, RustCrateRootKind, RustUseResolution, RustUseSiteFact, SourceDeclarationFact, SourceDeclarationKind, SourceDirectoryFact, SourceModuleAst, SourceModuleFact, SourceModuleInput, SourceTreeFacts, SymbolDeclarationRef, SymbolRelationFact, SymbolRelationKind, UnresolvedImportFact, } from "./source-tree-facts";
 export declare const sourceTreeFactsKey: FactKey<SourceTreeFacts>;
@@ -61,7 +62,6 @@ export declare const collectFactCatalog: (context: QueryContext, queries: readon
 export { CodebaseModel, createCodebaseModel } from "./model";
 export { createJsxQuery } from "./jsx";
 export type { JsxAttributeFact, JsxElementFact, JsxQueryConfig } from "./jsx";
-export { loadQueryProject, registerQuerySources } from "./project";
 export { createRepositoryFileQuery, repositoryFiles } from "./repository-files";
 export type { RepositoryFileFact, RepositoryFileQueryConfig } from "./repository-files";
 export { createRepositoryTreeQuery } from "./repository-tree";
@@ -69,13 +69,12 @@ export type { RepositoryDirectoryFact, RepositoryTreeQueryConfig } from "./repos
 export { RepositoryFileMetrics } from "./RepositoryFileMetrics";
 export { isRepositoryFilePath } from "./isRepositoryFilePath";
 export { canonicalPath, declaredPackageNames, resolveConsumerTarget } from "./source-resolution";
-export { snapshotFileSystemHost } from "./snapshot-host";
 export { blankQueryIdError, diagnosticError, diagnosticMessage, parseDiagnostic } from "./diagnostic";
 export type { Diagnosis } from "./diagnostic";
 export { createStyleQuery, styleCapabilitySignature, stylePropertySignature, styleProvenanceExtension, } from "./style-query";
 export type { StyleAttributeSelector, StyleDefinitionFact, StylePropertyFact, StylePropertyOrigin, StyleQueryConfig, StyleScalar, StyleSelectorPredicate, } from "./style-query";
 export { consumersOf, isRuntimeModule, publicModulePaths, sourceTreeQuery } from "./source-tree";
-export type { PackageExportSelector, SymbolIdentity } from "./symbols";
+export type { PackageExportSelector, SymbolIdentity } from "./ts7-symbols";
 export { createValueFlowQuery } from "./value-flow";
 export type { CallResultFlowFact, CallResultSelector, ValueConsumptionFact, ValueFlowQueryConfig, } from "./value-flow";
 export { createPackageSurfaceQuery, packageSurfaceExtension, packageSurfaceFactsKey } from "./package-surface";

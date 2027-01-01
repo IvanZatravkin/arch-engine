@@ -1,5 +1,5 @@
-import { type PackageExportSelector, type SymbolIdentity } from "./symbols";
 import { type FactQuery } from "./index";
+import { type PackageExportSelector, type SymbolIdentity } from "./ts7-symbols";
 interface CallResultSelector {
     readonly members: readonly string[];
     readonly origin: PackageExportSelector;

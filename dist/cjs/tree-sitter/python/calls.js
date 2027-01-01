@@ -6,9 +6,10 @@ const types_1 = require("./types");
 const relationBase = (site, provider) => ({
     certainty: "syntax", from: site.id, kind: "calls", location: site.location, provider,
 });
-const failed = (site, provider, text, reason, detail, candidateCount) => ({
+const failed = (site, provider, text, reason, detail, candidateCount, calleeName = reason === "dispatch" ? site.name : undefined) => ({
     ...relationBase(site, provider),
-    attrs: { reason, ...(detail === undefined ? {} : { detail }), ...(candidateCount === undefined ? {} : { candidateCount }) },
+    attrs: { reason, ...(calleeName === undefined || calleeName === "" ? {} : { calleeName }),
+        ...(detail === undefined ? {} : { detail }), ...(candidateCount === undefined ? {} : { candidateCount }) },
     resolved: false,
     toText: text,
 });
@@ -142,7 +143,7 @@ const resolveBare = (site, provider, file, meta, scopes, entitiesByFile, index, 
         }
         return builtins_1.PYTHON_BUILTINS.has(name)
             ? { ...external(site, provider, name), attrs: { reason: "builtin" } }
-            : failed(site, provider, meta.text, "unresolved");
+            : failed(site, provider, meta.text, "unresolved", undefined, undefined, name);
     }
     const choice = chooseBinding(match.scope, match.bindings, false, meta.order);
     if ("reason" in choice)
@@ -176,7 +177,7 @@ const resolveAttributeImport = (site, provider, meta, bindings, index, receiver)
     const matches = modules.filter(({ prefixSegments }) => prefixSegments.length <= receiver.length &&
         prefixSegments.every((part, offset) => receiver[offset] === part));
     if (matches.length === 0)
-        return failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved");
+        return failed(site, provider, meta.text, "dispatch");
     const longest = matches.reduce((length, binding) => Math.max(length, binding.prefixSegments.length), 0);
     const best = new Map(matches.filter((binding) => binding.prefixSegments.length === longest)
         .map((binding) => [targetIdentity(binding), binding]));
@@ -186,17 +187,17 @@ const resolveAttributeImport = (site, provider, meta, bindings, index, receiver)
     if (binding.kind === "external" || binding.target.kind === "external")
         return external(site, provider, meta.text);
     if (binding.target.kind === "namespace") {
-        return failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved");
+        return failed(site, provider, meta.text, "dispatch");
     }
     if (binding.target.kind === "ambiguous" || binding.target.kind === "unresolved") {
         return failed(site, provider, meta.text, binding.target.kind, binding.target.detail, binding.target.kind === "ambiguous" ? binding.target.candidateCount : undefined);
     }
     if (receiver.length !== longest) {
-        return failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved");
+        return failed(site, provider, meta.text, "dispatch");
     }
     const member = meta.chain[meta.chain.length - 1];
     return member === undefined
-        ? failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved")
+        ? failed(site, provider, meta.text, "dispatch")
         : resolveSymbol(site, provider, meta.text, index.resolveModuleMember(binding.target.file, member));
 };
 const resolveAttribute = (site, provider, meta, scopes, index) => {
@@ -205,13 +206,13 @@ const resolveAttribute = (site, provider, meta, scopes, index) => {
         return failed(site, provider, meta.text, "dispatch", "method call on self/cls requires class hierarchy");
     }
     if (name === undefined)
-        return failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved");
+        return failed(site, provider, meta.text, "dispatch");
     const match = lookupBinding(scopes, meta.scopeId, name);
     if (match === undefined) {
         const module = scopes.get("module");
         return module !== undefined && moduleStarApplies(module, [], meta.order)
             ? failed(site, provider, meta.text, "star-import")
-            : failed(site, provider, meta.text, "dispatch", "method dispatch cannot be statically resolved");
+            : failed(site, provider, meta.text, "dispatch");
     }
     if (match.bindings.some((binding) => binding.kind !== "import")) {
         return failed(site, provider, meta.text, "dispatch", "method call on value cannot be statically resolved");
@@ -227,7 +228,7 @@ const resolveAttribute = (site, provider, meta, scopes, index) => {
         return failed(site, provider, meta.text, "dispatch", "method call on value cannot be statically resolved");
     }
     if (index === undefined)
-        return failed(site, provider, meta.text, "unresolved");
+        return failed(site, provider, meta.text, "unresolved", undefined, undefined, meta.chain.at(-1));
     return resolveAttributeImport(site, provider, meta, boundImports(index, match.scope.id, name), index, meta.chain.slice(0, -1));
 };
 const resolvePythonCalls = ({ extractedByFile, resolvedImports, entitiesByFile, siteEntitiesByFile, provider, }) => {

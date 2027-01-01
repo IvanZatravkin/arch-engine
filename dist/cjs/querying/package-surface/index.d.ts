@@ -1,4 +1,4 @@
-import { type FactKey, type FactQuery } from "../index";
+import type { FactKey, FactQuery } from "../index";
 import type { PackageSurfaceFacts, PackageSurfaceQueryConfig } from "./types";
 export type { PackageAliasFact, PackageDeclarationFact, PackageEntryFact, PackageEntryState, PackageLocation, PackageSurfaceFacts, PackageSurfaceQueryConfig } from "./types";
 export declare const packageSurfaceFactsKey: FactKey<PackageSurfaceFacts>;

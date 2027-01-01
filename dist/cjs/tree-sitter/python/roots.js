@@ -64,6 +64,14 @@ const findOutOfRootHint = (headName, files, roots, pathIndex) => {
     });
 };
 exports.findOutOfRootHint = findOutOfRootHint;
+const scriptFolderFor = (file, pathIndex) => {
+    const segments = file.split("/").slice(0, -1);
+    for (let length = segments.length; length >= 0; length -= 1) {
+        if (pathIndex.files.has(join(segments.slice(0, length).join("/"), "__init__.py")))
+            return undefined;
+    }
+    return segments.join("/");
+};
 const resolvePythonModulePath = (dots, modulePath, fromFile, files, roots, pathIndex = (0, exports.createPythonPathIndex)(files)) => {
     const moduleSegments = modulePath.split(".").filter(Boolean);
     if (dots > 0) {
@@ -76,9 +84,14 @@ const resolvePythonModulePath = (dots, modulePath, fromFile, files, roots, pathI
         const target = targetUnderRoot("", [...base, ...moduleSegments], pathIndex);
         return target ?? { kind: "unresolved", detail: `relative import '${modulePath}' from '${fromFile}' was not found` };
     }
-    const matches = roots.flatMap((root) => {
+    const scriptFolder = scriptFolderFor(fromFile, pathIndex);
+    const absoluteRoots = [...new Set([...roots, ...(scriptFolder === undefined ? [] : [scriptFolder])])];
+    const matches = absoluteRoots.flatMap((root) => {
         const target = targetUnderRoot(root, moduleSegments, pathIndex);
-        return target === undefined ? [] : [target];
+        if (target === undefined)
+            return [];
+        return [root === scriptFolder && (target.kind === "module" || target.kind === "namespace")
+                ? { ...target, rootKind: "script-folder" } : target];
     });
     if (matches.length === 1)
         return matches[0];
@@ -89,9 +102,9 @@ const resolvePythonModulePath = (dots, modulePath, fromFile, files, roots, pathI
         };
     }
     const head = moduleSegments[0] ?? modulePath;
-    const hint = (0, exports.findOutOfRootHint)(head, files, roots, pathIndex);
+    const hint = (0, exports.findOutOfRootHint)(head, files, absoluteRoots, pathIndex);
     if (hint !== undefined) {
-        const rootNames = roots.map((root) => root || ".").join(", ");
+        const rootNames = absoluteRoots.map((root) => root || ".").join(", ");
         return { kind: "unresolved", detail: `module '${head}' exists at '${hint}' outside roots [${rootNames}]` };
     }
     return { kind: "external", specifier: modulePath };

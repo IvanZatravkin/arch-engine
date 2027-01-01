@@ -57,4 +57,6 @@ export declare const spanOfNode: (node: RustSyntaxNode) => {
 };
 export declare const hasInnerCfgTest: (node: RustSyntaxNode) => boolean;
 export declare const formatUsePath: (segments: readonly string[]) => string;
-export declare const buildModNodes: (modules: readonly RustModule[]) => Map<string, ModNode>;
+export declare const buildModNodes: (modules: readonly RustModule[], options?: {
+    readonly includeCalls?: boolean;
+}) => Map<string, ModNode>;

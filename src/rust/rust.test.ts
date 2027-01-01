@@ -32,7 +32,7 @@ const withRustFixture = <T>(files: Readonly<Record<string, string>>, inspect: (c
     return inspect({
       files: snapshot,
       layers: [{ name: "source", root: path.join(snapshot.root, "src") }],
-      project: undefined,
+      session: undefined,
       rootDirectory: snapshot.root,
       sourceModules: Object.keys(files).sort().map((filePath) => ({
         filePath,

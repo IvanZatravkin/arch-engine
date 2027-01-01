@@ -1,28 +1,68 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createValueFlowQuery = void 0;
 /** Purpose: Trace configured call-result members through local values to syntax consumers. */
-const ts_morph_1 = require("ts-morph");
-const symbols_1 = require("./symbols");
-const value_flow_bindings_1 = require("./value-flow-bindings");
+const ast = __importStar(require("typescript7/ast"));
 const index_1 = require("./index");
+const legacy_position_1 = require("./legacy-position");
+const ts7_session_syntax_1 = require("./ts7-session-syntax");
+const ts7_symbols_1 = require("./ts7-symbols");
+const value_flow_bindings_1 = require("./value-flow-bindings");
 const addConsumption = (facts, origins, consumption) => {
     for (const origin of origins)
         facts.get(origin)?.consumptions.push(consumption);
 };
-const collectSourceFlows = (source, context, config) => {
-    const filePath = (0, symbols_1.projectPath)(source, context.rootDirectory);
+const collectSourceFlows = (source, session, context, config) => {
+    const { calls: callNodes, elements, identifiers, properties, shorthands, variables } = (0, value_flow_bindings_1.collectSourceNodes)(source);
+    if (callNodes.length === 0)
+        return [];
+    (0, ts7_symbols_1.primeSymbols)(session, callNodes.map(({ expression }) => expression));
+    const filePath = (0, ts7_symbols_1.projectPath)(source, context.rootDirectory, session);
     const facts = new Map();
     const calls = new Map();
-    for (const call of source.getDescendantsOfKind(ts_morph_1.SyntaxKind.CallExpression))
+    for (const call of callNodes)
         config.calls.forEach((selector, selectorIndex) => {
-            if (!(0, symbols_1.comesFromPackageExport)(call.getExpression(), selector.origin))
+            if (!(0, ts7_symbols_1.comesFromPackageExport)(session, call.expression, selector.origin))
                 return;
-            const members = calls.get(call.getStart()) ?? new Map();
+            const start = call.getStart(source);
+            const members = calls.get(start) ?? new Map();
             for (const member of selector.members) {
-                const key = `${String(call.getStart())}:${String(selectorIndex)}:${member}`;
+                const key = `${String(start)}:${String(selectorIndex)}:${member}`;
                 facts.set(key, {
-                    call: { filePath, line: call.getStartLineNumber() },
+                    call: { filePath, line: (0, legacy_position_1.legacyPosition)(call).line },
                     consumptions: [],
                     member,
                     origin: selector.origin,
@@ -31,53 +71,56 @@ const collectSourceFlows = (source, context, config) => {
                 origins.add(key);
                 members.set(member, origins);
             }
-            calls.set(call.getStart(), members);
+            calls.set(start, members);
         });
-    const bindings = { objects: new Map(), values: new Map() };
-    (0, value_flow_bindings_1.propagateValueBindings)(source, bindings, calls);
-    for (const property of source.getDescendantsOfKind(ts_morph_1.SyntaxKind.PropertyAssignment))
-        addConsumption(facts, (0, value_flow_bindings_1.valueOrigins)(property.getInitializer(), bindings, calls), {
+    if (calls.size === 0)
+        return [];
+    const bindings = (0, value_flow_bindings_1.createValueBindings)(session, source, identifiers, shorthands);
+    (0, value_flow_bindings_1.propagateValueBindings)(variables, bindings, calls);
+    for (const property of properties) {
+        const expression = ast.isShorthandPropertyAssignment(property)
+            ? property.name
+            : property.initializer;
+        addConsumption(facts, (0, value_flow_bindings_1.valueOrigins)(expression, bindings, calls), {
             filePath,
             kind: "object-property",
-            line: property.getStartLineNumber(),
-            name: property.getName().replace(/^['"]|['"]$/gu, ""),
+            line: (0, legacy_position_1.legacyPosition)(property).line,
+            name: (0, value_flow_bindings_1.propertyName)(property),
             target: [],
         });
-    const elements = [
-        ...source.getDescendantsOfKind(ts_morph_1.SyntaxKind.JsxOpeningElement),
-        ...source.getDescendantsOfKind(ts_morph_1.SyntaxKind.JsxSelfClosingElement),
-    ].sort((left, right) => left.getStart() - right.getStart());
+    }
+    elements.sort((left, right) => left.getStart(source) - right.getStart(source));
+    if (elements.length > 0)
+        (0, ts7_symbols_1.primeSymbols)(session, elements.map(({ tagName }) => tagName));
     for (const element of elements) {
-        const target = (0, symbols_1.identitiesOf)(element.getTagNameNode(), context.rootDirectory);
-        for (const attribute of element.getAttributes()) {
-            const initializer = ts_morph_1.Node.isJsxAttribute(attribute)
-                ? attribute.getInitializer()
-                : undefined;
-            const expression = ts_morph_1.Node.isJsxSpreadAttribute(attribute)
-                ? attribute.getExpression()
-                : ts_morph_1.Node.isJsxExpression(initializer)
-                    ? initializer.getExpression()
+        const target = (0, ts7_symbols_1.identitiesOf)(session, element.tagName, context.rootDirectory);
+        for (const attribute of element.attributes.properties) {
+            const initializer = ast.isJsxAttribute(attribute) ? attribute.initializer : undefined;
+            const expression = ast.isJsxSpreadAttribute(attribute)
+                ? attribute.expression
+                : initializer && ast.isJsxExpression(initializer)
+                    ? initializer.expression
                     : undefined;
-            const properties = expression === undefined
+            const props = expression === undefined
                 ? []
                 : (0, value_flow_bindings_1.objectProperties)(expression, bindings, calls);
-            if (ts_morph_1.Node.isJsxSpreadAttribute(attribute)) {
-                for (const property of properties)
+            if (ast.isJsxSpreadAttribute(attribute)) {
+                for (const property of props)
                     addConsumption(facts, property.origins, {
-                        filePath, kind: "jsx-attribute", line: attribute.getStartLineNumber(), name: property.name, target,
+                        filePath, kind: "jsx-attribute", line: (0, legacy_position_1.legacyPosition)(attribute).line, name: property.name, target,
                     });
                 continue;
             }
-            if (!ts_morph_1.Node.isJsxAttribute(attribute))
+            if (!ast.isJsxAttribute(attribute))
                 continue;
-            const name = attribute.getNameNode().getText();
+            const name = attribute.name.getText();
             addConsumption(facts, (0, value_flow_bindings_1.valueOrigins)(expression, bindings, calls), {
-                filePath, kind: "jsx-attribute", line: attribute.getStartLineNumber(), name, target,
+                filePath, kind: "jsx-attribute", line: (0, legacy_position_1.legacyPosition)(attribute).line, name, target,
             });
             if (config.styleAttributes?.includes(name) === true)
-                for (const property of properties)
+                for (const property of props)
                     addConsumption(facts, property.origins, {
-                        filePath, kind: "style-property", line: attribute.getStartLineNumber(), name: property.name, target,
+                        filePath, kind: "style-property", line: (0, legacy_position_1.legacyPosition)(attribute).line, name: property.name, target,
                     });
         }
     }
@@ -95,11 +138,17 @@ const createValueFlowQuery = (config) => {
     return {
         key,
         collect: (context) => {
+            const session = (0, index_1.requireQuerySession)(context);
             const production = new Set(context.sourceModules
                 .filter(({ kind }) => (0, index_1.isRuntimeModule)(kind)).map(({ filePath }) => filePath));
-            return (0, index_1.requireQueryProject)(context).getSourceFiles().flatMap((source) => production.has((0, symbols_1.projectPath)(source, context.rootDirectory))
-                ? collectSourceFlows(source, context, config)
-                : []);
+            return [...production].flatMap((filePath) => {
+                if (!/\.[cm]?[jt]sx?$/iu.test(filePath))
+                    return [];
+                const source = (0, ts7_session_syntax_1.selectedSource)(session, filePath);
+                if (!(0, ts7_session_syntax_1.isChecked)(session, source))
+                    return [];
+                return collectSourceFlows(source, session, context, config);
+            });
         },
     };
 };

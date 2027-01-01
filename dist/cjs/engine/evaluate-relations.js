@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.walked = exports.targetsOf = exports.importRelationsForSites = exports.siteMatches = exports.importSources = exports.reachable = exports.follow = exports.importFilter = exports.crateDependencies = exports.cratesFor = exports.modulesOf = exports.ofKind = exports.ordered = exports.isReverseStep = exports.relationMatchesRole = exports.consumerRelations = exports.IMPORT_SITE_KINDS = exports.EXTENSION_RELATIONS = exports.IMPORTS = exports.TARGETS = void 0;
 /** Purpose: Traverse store relations and order entities for query step evaluation. */
 const source_globs_1 = require("../core/source-globs");
-exports.TARGETS = ["calls", "constructs", "references", "type-references"];
+exports.TARGETS = ["calls", "constructs", "jsx", "references", "type-references"];
 exports.IMPORTS = ["imports", "re-exports"];
 exports.EXTENSION_RELATIONS = new Set(["extension-link", "exposes", "entry-module", "style-origin"]);
 exports.IMPORT_SITE_KINDS = new Set(["import", "use"]);
@@ -21,7 +21,17 @@ const ordered = (entities) => {
         left.location.column - right.location.column || left.id.localeCompare(right.id));
 };
 exports.ordered = ordered;
-const ofKind = (store, input, kind) => input === undefined ? store.ofKind(kind) : store.descendants(input).filter((entity) => entity.kind === kind);
+const ofKind = (store, input, kind) => {
+    if (input === undefined)
+        return store.ofKind(kind);
+    const isGoModule = ({ kind: entityKind, provider }) => entityKind === "module" && provider === "go";
+    const goModules = input.filter(isGoModule);
+    const goFiles = new Set(goModules.map(({ location }) => location.file));
+    const descendants = store.descendants(input.filter((entity) => !isGoModule(entity)))
+        .filter((entity) => entity.kind === kind);
+    const physicalGoFacts = goFiles.size === 0 ? [] : store.ofKind(kind).filter(({ provider, location }) => provider === "go" && goFiles.has(location.file));
+    return [...descendants, ...physicalGoFacts];
+};
 exports.ofKind = ofKind;
 const modulesOf = (store, input) => input.flatMap((entity) => store.moduleOf(entity) ?? []);
 exports.modulesOf = modulesOf;
@@ -38,9 +48,21 @@ const crateDependencies = (store, input, external) => (0, exports.cratesFor)(sto
 exports.crateDependencies = crateDependencies;
 const importFilter = (relations, typeOnly, external) => relations.filter(({ attrs, external: isExternal }) => (typeOnly === undefined || (attrs?.typeOnly === true) === typeOnly) && (isExternal === true) === (external === true));
 exports.importFilter = importFilter;
+// Python imports originate at sites, including imports inside functions. Only file traversal projects them to modules.
+const moduleEdges = (store, module, reverse) => {
+    if (reverse)
+        return store.incoming(module.id, exports.IMPORTS);
+    if (module.provider !== "python")
+        return store.outgoing(module.id, exports.IMPORTS);
+    return (0, exports.importRelationsForSites)(store, store.descendants([module]).filter(({ kind, subkind }) => kind === "site" && subkind === "import"));
+};
+const importEnd = (store, edge, reverse) => {
+    const entity = store.get(reverse ? edge.from : edge.to ?? "");
+    return reverse && entity?.kind === "site" ? store.moduleOf(entity) : entity;
+};
 const follow = (store, modules, reverse, typeOnly, external) => modules.flatMap((module) => {
-    const edges = (0, exports.importFilter)(reverse ? store.incoming(module.id, exports.IMPORTS) : store.outgoing(module.id, exports.IMPORTS), typeOnly, external);
-    return edges.flatMap((edge) => store.get(reverse ? edge.from : edge.to ?? "") ?? []);
+    const edges = (0, exports.importFilter)(moduleEdges(store, module, reverse), typeOnly, external);
+    return edges.flatMap((edge) => importEnd(store, edge, reverse) ?? []);
 });
 exports.follow = follow;
 const reachable = (store, start, typeOnly, external) => {
@@ -71,8 +93,8 @@ exports.targetsOf = targetsOf;
 /** The relations a step walked from its input to its output; the steps that only filter or climb walk none. */
 const walked = (store, step, input, output) => {
     const ends = new Set(output.map(({ id }) => id));
-    const between = (modules, reverse, typeOnly, external) => modules.flatMap(({ id }) => (0, exports.importFilter)(reverse ? store.incoming(id, exports.IMPORTS) : store.outgoing(id, exports.IMPORTS), typeOnly, external))
-        .filter(({ from, to }) => ends.has(reverse ? from : to ?? ""));
+    const between = (modules, reverse, typeOnly, external) => modules.flatMap((module) => (0, exports.importFilter)(moduleEdges(store, module, reverse), typeOnly, external))
+        .filter((edge) => ends.has(importEnd(store, edge, reverse)?.id ?? ""));
     switch (step[0]) {
         case "imports": return [
             ...between((0, exports.modulesOf)(store, input.filter(({ kind, subkind }) => kind !== "site" || !exports.IMPORT_SITE_KINDS.has(subkind))), false, step[1]?.typeOnly, step[1]?.external),

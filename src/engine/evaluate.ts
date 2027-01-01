@@ -9,7 +9,7 @@ import {
   relationMatchesRole, siteMatches, targetsOf, walked,
 } from "./evaluate-relations";
 import { isDeclarationFile } from "./provider";
-import { collectLimits, eligibleFor, stepLimits } from "./limits";
+import { collectLimits, eligibleFor, familyProviders, stepLimits } from "./limits";
 import { joinByKey, orderBy } from "./evaluate-cross-source";
 import { MAX_PLACES, placeOf, relationKey, type Entity, type Limit, type Relation, type RelationKind, type StepCount, type Touched } from "./schema";
 import { labelOf, type Step } from "./steps";
@@ -34,7 +34,7 @@ const apply = (store: Store, step: Step, input: readonly Entity[] | undefined): 
       return ordered(modules.filter(({ attrs, location, subkind }) =>
         (patterns === undefined || patterns.some((pattern) => pattern.test(location.file))) &&
         (filter.kind === undefined || subkind === filter.kind) &&
-        (filter.crate === undefined || attrs?.crate === filter.crate)));
+        (filter.crate === undefined || (Array.isArray(attrs?.crate) ? attrs.crate.includes(filter.crate) : attrs?.crate === filter.crate))));
     }
     case "repositoryFiles": {
       const pattern = step[1] === undefined ? undefined : globRegex(step[1]);
@@ -192,11 +192,13 @@ export const evaluate = (store: Store, steps: readonly Step[]): Evaluation => {
     }
     if (step[0] === "provider" && store.providers.includes(String(step[1]))) {
       const provider = String(step[1]);
+      const evidenceProviders = new Set(steps.slice(0, index).flatMap((prior) =>
+        prior[0] === "extensions" ? familyProviders(prior) ?? [] : []));
       for (let limitIndex = limits.length - 1; limitIndex >= 0; limitIndex -= 1) {
         const limit = limits[limitIndex]!;
-        if (limit.provider !== undefined && limit.provider !== provider) limits.splice(limitIndex, 1);
+        if (limit.provider !== undefined && limit.provider !== provider && !evidenceProviders.has(limit.provider)) limits.splice(limitIndex, 1);
       }
-      for (const candidate of store.providers) if (candidate !== provider) {
+      for (const candidate of store.providers) if (candidate !== provider && !evidenceProviders.has(candidate)) {
         touched.delete(candidate);
         reverseProviders.delete(candidate);
         const otherProviders = store.providers.filter((name) => name !== candidate);

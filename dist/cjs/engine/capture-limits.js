@@ -1,56 +1,38 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.repositoryInventoryLimits = exports.isRelevantUncaptured = exports.captureLimitsForStep = exports.filesStepMatcher = exports.filesStepFilter = exports.providerCouldMatchGlob = exports.couldContainMatchingSource = void 0;
 /** Purpose: Relate snapshot inventory gaps to the source paths a query could have read. */
-const node_path_1 = __importDefault(require("node:path"));
 const source_globs_1 = require("../core/source-globs");
 const languages_1 = require("../languages");
 const GENERIC_SOURCE_EXTENSIONS = (0, languages_1.allSourceExtensions)();
 const extensionsFor = (store, provider) => {
-    const configured = [...new Set((store.sourceGlobs.get(provider) ?? []).flatMap((glob) => [...glob.matchAll(/\.([a-z\d]+)/giu)].flatMap((match) => match[1] === undefined ? [] : [match[1]])))];
+    const configured = [...new Set((store.sourceGlobs.get(provider) ?? []).flatMap((glob) => ((0, source_globs_1.expandGlobBraces)(glob) ?? [glob]).flatMap((expanded) => {
+            const match = /\.([a-z\d]+)$/iu.exec(expanded);
+            return match === null ? [] : [match[1]];
+        })))];
     return configured.length > 0 ? configured : GENERIC_SOURCE_EXTENSIONS;
 };
 const globsFor = (store, provider) => store.sourceGlobs.get(provider) ?? extensionsFor(store, provider).map((extension) => `**/*.${extension}`);
-const probePath = (directory, extension) => node_path_1.default.posix.join(directory, `__uncaptured__.${extension}`);
-const couldContainMatchingSource = (store, directory, provider, matches, queryGlob) => {
-    const globs = globsFor(store, provider);
+const couldContainMatchingSource = (store, directory, provider, _matches, queryGlob) => {
     const exclusions = store.excludedDirectories.get(provider) ?? [];
-    const queryGlobs = queryGlob === undefined ? [] : Array.isArray(queryGlob) ? queryGlob : [queryGlob];
-    return extensionsFor(store, provider).some((extension) => {
-        const candidates = [probePath(directory, extension), probePath(node_path_1.default.posix.join(directory, "__uncaptured__"), extension)];
-        for (const entry of queryGlobs) {
-            const exact = !/[?*{]/u.test(entry);
-            const queryCandidate = exact ? entry : entry.replace(/[?*]/gu, "x").replace(/\{([^,}]+)(?:,[^}]+)*\}/gu, "$1");
-            if (queryCandidate === directory || queryCandidate.startsWith(`${directory}/`))
-                candidates.push(queryCandidate);
-        }
-        return candidates.some((file) => globs.some((glob) => (0, source_globs_1.globRegex)(glob).test(file)) &&
-            !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(file), exclusions) && matches(file));
-    });
+    const sourceGlobs = globsFor(store, provider);
+    const queryGlobs = queryGlob === undefined ? ["**/*"] : Array.isArray(queryGlob) ? queryGlob : [queryGlob];
+    return queryGlobs.some((entry) => sourceGlobs.some((sourceGlob) => (0, source_globs_1.directoryCouldMatchGlob)(directory, exclusions, entry, sourceGlob)));
 };
 exports.couldContainMatchingSource = couldContainMatchingSource;
 const providerCouldMatchGlob = (store, provider, glob) => {
-    const providerGlobs = globsFor(store, provider);
-    const query = (0, source_globs_1.globRegex)(glob);
-    const providerPatterns = providerGlobs.map(source_globs_1.globRegex);
+    const providerGlobs = globsFor(store, provider).flatMap((pattern) => (0, source_globs_1.expandGlobBraces)(pattern) ?? [pattern]);
     const exclusions = store.excludedDirectories.get(provider) ?? [];
-    const wildcard = glob.search(/[?*{]/u);
-    const literal = wildcard < 0 ? "" : glob.slice(0, wildcard);
-    const directory = wildcard < 0 ? undefined : literal.endsWith("/")
-        ? literal.replace(/\/+$/u, "")
-        : node_path_1.default.posix.dirname(literal || ".");
-    const namePrefix = wildcard < 0 || literal.endsWith("/") ? "" : node_path_1.default.posix.basename(literal);
-    return extensionsFor(store, provider).some((extension) => {
-        const candidates = directory === undefined ? [glob] : [
-            node_path_1.default.posix.join(directory, `${namePrefix}__uncaptured__.${extension}`),
-            node_path_1.default.posix.join(directory, "__uncaptured__", `${namePrefix}source.${extension}`),
-        ];
-        return candidates.some((file) => query.test(file) && providerPatterns.some((pattern) => pattern.test(file)) &&
-            !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(file), exclusions));
-    });
+    return ((0, source_globs_1.expandGlobBraces)(glob) ?? [glob]).some((queryPattern) => providerGlobs.some((providerPattern) => {
+        if (!(0, source_globs_1.directoryCouldMatchGlob)((0, source_globs_1.literalDirectoryPrefix)(providerPattern), exclusions, queryPattern))
+            return false;
+        if (!/[*?{]/u.test(queryPattern))
+            return (0, source_globs_1.globRegex)(providerPattern).test(queryPattern);
+        const queryExtension = /\.([a-z\d]+)$/iu.exec(queryPattern)?.[1];
+        const providerExtension = /\.([a-z\d]+)$/iu.exec(providerPattern)?.[1];
+        return queryExtension === undefined || providerExtension === undefined ||
+            (0, source_globs_1.globRegex)(`**/*.${providerExtension}`).test(`__probe__.${queryExtension}`);
+    }));
 };
 exports.providerCouldMatchGlob = providerCouldMatchGlob;
 const captureLimits = (store, providers, matches, queryGlob) => store.limits.flatMap((limit) => {

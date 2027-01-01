@@ -12,5 +12,3 @@ export interface WorkspaceMembership {
 export type WorkspaceGlobMatcher = (pattern: string, filePath: string) => boolean;
 /** Resolve captured workspace package membership, surfacing ambiguity and parse limits explicitly. */
 export declare const workspaceMembership: (files: SnapshotFileSystem, matchGlob?: WorkspaceGlobMatcher) => WorkspaceMembership;
-/** Package names retain all matching directories so consumers can treat ambiguity explicitly. */
-export declare const workspacePackages: (files: SnapshotFileSystem, matchGlob?: WorkspaceGlobMatcher) => ReadonlyMap<string, readonly string[]>;

@@ -1,12 +1,17 @@
-import { describe, expect, it } from "@jest/globals";
-import path from "node:path";
+import { describe, expect, it, jest } from "@jest/globals";
+import * as ast from "typescript7/ast";
+import { API, ModuleKind, ModuleResolutionKind } from "typescript7/sync";
 
-import { Node, Project, SyntaxKind, ts } from "ts-morph";
-
-import type { Limit } from "../engine/schema";
+import { openEngine, readLimits, typescript } from "../engine/open";
 import { snapshotFromFiles, SnapshotFileSystem } from "../snapshot";
-import { snapshotFileSystemHost } from "./snapshot-host";
-import { createCapturedResolver, moduleResolutionHost, resolveModuleTarget, workspaceResolutionHost } from "./source-resolution";
+import { resolveConsumerTarget } from "./source-resolution";
+import { hostForSession, withQuerySession } from "./ts7-session";
+
+const input = (files: SnapshotFileSystem, ...roots: string[]) => ({
+  files, sourceModules: roots.map((filePath) => ({ filePath, kind: "production" as const })),
+  compilerOptions: { module: ModuleKind.NodeNext, moduleResolution: ModuleResolutionKind.NodeNext, strict: true },
+  review: false, supportPaths: [], declarationPaths: [],
+});
 
 describe("workspace module resolution", () => {
   it("unifies checker and site resolution with conditions, mode, package imports/exports, and output remap", () => {
@@ -27,108 +32,91 @@ describe("workspace module resolution", () => {
       "app.cts": "import Common = require(\"@fixture/ui\"); export const cjs = Common.branch;",
     });
     const files = new SnapshotFileSystem(snapshot);
-    const membership = { members: new Map([["@fixture/ui", "packages/ui"]]), ambiguous: new Set<string>(), inputErrors: [] };
-    const alignmentFailures: string[] = [];
-    const project = new Project({
-      compilerOptions: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, strict: true },
-      fileSystem: snapshotFileSystemHost(files),
-      resolutionHost: (host) => workspaceResolutionHost(files, host, (importer) => alignmentFailures.push(importer), membership),
-      skipAddingFilesFromTsConfig: true,
+    withQuerySession(input(files, "app.mts", "app.cts", "packages/ui/src/local.mts"), (session) => {
+      const host = hostForSession(session);
+      for (const [consumer, branch] of [
+        ["app.mts", "esm"], ["app.cts", "cjs"], ["packages/ui/src/local.mts", "esm"],
+      ]) {
+        const expected = branch === "esm" ? "packages/ui/src/esm.mts" : "packages/ui/src/cjs.cts";
+        const source = session.sourceFor(consumer)!;
+        const [specifier] = source.imports.filter(ast.isStringLiteralLikeNode);
+        const [symbol] = session.symbols([specifier]);
+        const [declaration] = session.symbolDeclarations([symbol!])[0];
+        expect(declaration?.getSourceFile().fileName).toBe(files.absolute(expected));
+        const statement = source.statements.find(ast.isVariableStatement)!;
+        expect(session.formatTypes([statement.declarationList.declarations[0].name])).toEqual([JSON.stringify(branch)]);
+        expect(session.resolutionOf(specifier)).toEqual({ state: "internal", file: expected });
+        expect(resolveConsumerTarget({ consumer, specifier, session, files })).toBe(files.absolute(expected));
+      }
+      expect(host.resolveFrom("app.mts", "@fixture/ui", ModuleKind.ESNext)).toEqual({
+        state: "internal", file: "packages/ui/src/esm.mts",
+      });
+      expect(host.resolutionLimits).toEqual([]);
     });
-    const esm = project.addSourceFileAtPath(files.absolute("app.mts"));
-    const cjs = project.addSourceFileAtPath(files.absolute("app.cts"));
-    const internal = project.addSourceFileAtPath(files.absolute("packages/ui/src/local.mts"));
-    const resolver = createCapturedResolver(project, membership, files.provenance.limits);
-    const esmModule = esm.getImportDeclarations()[0]!.getModuleSpecifier();
-    const cjsModule = cjs.getStatements()[0]!.asKindOrThrow(SyntaxKind.ImportEqualsDeclaration).getModuleReference()
-      .asKindOrThrow(SyntaxKind.ExternalModuleReference).getExpressionOrThrow().asKindOrThrow(SyntaxKind.StringLiteral);
-    const internalModule = internal.getImportDeclarations()[0]!.getModuleSpecifier();
-    const options = project.getCompilerOptions();
-
-    const resolvedModule = (literal: Node): string | undefined => {
-      const declarations = project.getTypeChecker().getSymbolAtLocation(literal)?.getDeclarations();
-      return declarations?.[0]?.getSourceFile().getFilePath();
-    };
-    const checkerEsm = resolvedModule(esmModule);
-    const checkerCjs = resolvedModule(cjsModule);
-    const checkerInternal = resolvedModule(internalModule);
-    const siteEsm = resolver.resolveSpecifier(esmModule.compilerNode, esm.compilerNode);
-    const siteCjs = resolver.resolveSpecifier(cjsModule.compilerNode, cjs.compilerNode);
-    const siteInternal = resolver.resolveSpecifier(internalModule.compilerNode, internal.compilerNode);
-    const augmentation = resolver.resolveSpecifier("@fixture/ui", esm.compilerNode, ts.ModuleKind.ESNext);
-    const queryEsm = resolveModuleTarget({
-      compilerOptions: options, declaredPackages: new Set(), files, importer: esm.compilerNode,
-      membership, rootDirectory: files.root, specifier: esmModule.compilerNode,
-    });
-    const queryCjs = resolveModuleTarget({
-      compilerOptions: options, declaredPackages: new Set(), files, importer: cjs.compilerNode,
-      membership, rootDirectory: files.root, specifier: cjsModule.compilerNode,
-    });
-
-    expect(esm.getVariableDeclarationOrThrow("esm").getType().getText()).toBe("\"esm\"");
-    expect(cjs.getVariableDeclarationOrThrow("cjs").getType().getText()).toBe("\"cjs\"");
-    expect(internal.getVariableDeclarationOrThrow("internalEsm").getType().getText()).toBe("\"esm\"");
-    expect(checkerEsm).toBe(path.join(files.root, "packages/ui/src/esm.mts"));
-    expect(checkerCjs).toBe(path.join(files.root, "packages/ui/src/cjs.cts"));
-    expect(checkerInternal).toBe(path.join(files.root, "packages/ui/src/esm.mts"));
-    expect(siteEsm?.resolvedFileName).toBe(checkerEsm);
-    expect(siteCjs?.resolvedFileName).toBe(checkerCjs);
-    expect(siteInternal?.resolvedFileName).toBe(checkerInternal);
-    expect(augmentation?.resolvedFileName).toBe(checkerEsm);
-    expect(queryEsm).toBe(checkerEsm);
-    expect(queryCjs).toBe(checkerCjs);
-    expect(alignmentFailures).toEqual([]);
-    expect(resolver.alignmentLimits).toEqual([]);
   });
 
-  it("aborts per-usage mode association and emits a scoped limit on resolveModuleNames alignment mismatch", () => {
+  it("rejects mismatched, missing and foreign owners without mixing repeated names", () => {
     const files = new SnapshotFileSystem(snapshotFromFiles({
-      "package.json": "{}",
-      "src/app.ts": "import \"./first\"; import \"./second\";",
+      "src/app.ts": "import './first'; import './second'; import './first'; './first';",
+      "src/other.ts": "import './first';",
+      "src/first.ts": "export {};",
+      "src/second.ts": "export {};",
     }));
-    const limits: Limit[] = [];
-    const project = new Project({
-      compilerOptions: { moduleResolution: ts.ModuleResolutionKind.NodeNext },
-      fileSystem: snapshotFileSystemHost(files),
-      skipAddingFilesFromTsConfig: true,
+    const roots = input(files, "src/app.ts", "src/other.ts");
+    const expired = withQuerySession(roots, (session) =>
+      session.sourceFor("src/app.ts")!.imports.filter(ast.isStringLiteralLikeNode)[0]);
+    withQuerySession(roots, (session) => {
+      const consumer = "src/app.ts";
+      const literals = session.sourceFor(consumer)!.imports.filter(ast.isStringLiteralLikeNode);
+      const request = { files, session, consumer, specifier: literals[0] };
+      expect(literals.map((specifier) => resolveConsumerTarget({ ...request, specifier }))).toEqual([
+        files.absolute("src/first.ts"), files.absolute("src/second.ts"), files.absolute("src/first.ts"),
+      ]);
+      const last = session.sourceFor(consumer)!.statements.at(-1)!;
+      if (!ast.isExpressionStatement(last) || !ast.isStringLiteral(last.expression)) throw new Error("Expected a string expression.");
+      const unrelated = last.expression;
+      expect(() => resolveConsumerTarget({ ...request, specifier: unrelated })).toThrow(/module usage/);
+      expect(() => resolveConsumerTarget({ ...request, consumer: "src/other.ts" })).toThrow(/consumer/);
+      expect(() => resolveConsumerTarget({ ...request, consumer: "missing.ts" })).toThrow(/consumer/);
+      expect(() => resolveConsumerTarget({ ...request, specifier: expired })).toThrow(/consumer/);
+      expect(() => resolveConsumerTarget({ ...request, files: new SnapshotFileSystem(files.snapshot) })).toThrow(/snapshot/);
+      expect(() => resolveConsumerTarget({ ...request, specifier: undefined })).toThrow(/non-literal/);
     });
-    const source = project.addSourceFileAtPath(files.absolute("src/app.ts"));
-    const resolver = createCapturedResolver(project, new Map(), limits);
+  });
 
-    const reusedMismatch = resolver.resolutionHost.resolveModuleNames?.(
-      ["./second"], files.absolute("src/app.ts"), ["./first"], undefined, project.getCompilerOptions(), source.compilerNode,
-    );
-    const undefinedSourceMismatch = resolver.resolutionHost.resolveModuleNames?.(
-      ["./first", "./second"], files.absolute("src/app.ts"), undefined, undefined, project.getCompilerOptions(), undefined,
-    );
-    const specifierMismatch = resolver.resolutionHost.resolveModuleNames?.(
-      ["./second", "./first"], files.absolute("src/app.ts"), undefined, undefined, project.getCompilerOptions(), source.compilerNode,
-    );
-
-    expect(reusedMismatch).toEqual([undefined]);
-    expect(undefinedSourceMismatch).toEqual([undefined, undefined]);
-    expect(specifierMismatch).toEqual([undefined, undefined]);
-    expect(limits).toHaveLength(3);
-    expect(resolver.alignmentLimits).toEqual(limits);
-    expect(limits[0]).toMatchObject({ kind: "not-collected", location: { file: "src/app.ts" }, provider: "typescript" });
-
-    const legacyCalls: string[][] = [];
-    const host = workspaceResolutionHost(files, moduleResolutionHost(files), (_importer, names) => {
-      legacyCalls.push([...names]);
+  it.each(["default", "imports", "review"] as const)("refuses misaligned native answers with scoped limits in %s mode", (mode) => {
+    const snapshot = snapshotFromFiles({
+      "tsconfig.json": "{}",
+      "src/app.ts": "import './first'; import './second';",
+      "src/first.ts": "export {};",
+      "src/second.ts": "export {};",
     });
-    expect(host.resolveModuleNames?.(["./second"], files.absolute("src/app.ts"), ["./first"], undefined,
-      { moduleResolution: ts.ModuleResolutionKind.NodeNext }, undefined)).toEqual([undefined]);
-    expect(legacyCalls).toEqual([["./second"]]);
-
-    const shortHostCalls: string[] = [];
-    const shortHost = workspaceResolutionHost(
-      files,
-      { ...moduleResolutionHost(files), resolveModuleNames: () => [{ resolvedFileName: files.absolute("src/first.ts") }] },
-      (importer) => shortHostCalls.push(importer),
-    );
-    expect(shortHost.resolveModuleNames?.(["./first", "./second"], files.absolute("src/app.ts"), undefined, undefined,
-      project.getCompilerOptions(), source.compilerNode)).toEqual([undefined, undefined]);
-    expect(shortHostCalls).toEqual([files.absolute("src/app.ts")]);
+    const batch = API.prototype.batch;
+    let faults = 0;
+    // Inject at the final native answer boundary so planning still sees both real sources.
+    const spy = jest.spyOn(API.prototype, "batch").mockImplementation(function(this: API, ...requests) {
+      const results = batch.apply(this, requests);
+      if (results.length === 2 && results.every((item: unknown) =>
+        item && typeof item === "object" && "resolvedFileName" in item)) {
+        faults++;
+        return mode === "imports" ? results.slice(1) : results.reverse();
+      }
+      return results;
+    });
+    try {
+      const engine = openEngine(snapshot, {
+        cache: false, providers: [typescript({ tsconfig: "tsconfig.json", ...(mode === "default" ? {} : { mode }) })],
+      });
+      expect(faults).toBe(1);
+      expect(readLimits(engine, "typescript")).toContainEqual(expect.objectContaining({
+        kind: "not-collected", location: { file: "src/app.ts" }, provider: "typescript", relation: "imports",
+      }));
+      const broken = engine.query().files("src/app.ts").imports().expect(0);
+      expect([broken.count, broken.ok]).toEqual([0, false]);
+      expect(engine.query().files("src/first.ts").imports().expect(0).ok).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("preserves ambient module exclusion and feeds ambient/augmentation names through the resolver policy", () => {
@@ -138,23 +126,16 @@ describe("workspace module resolution", () => {
       "packages/ui/src/index.ts": "export const value = 1;",
       "src/ambient.d.ts": "declare module \"ambient-only\" { export const x: number; }\nimport \"ambient-only\";\nimport \"@fixture/ui\";",
     }));
-    const membership = { members: new Map([["@fixture/ui", "packages/ui"]]) };
-    const limits: Limit[] = [];
-    const project = new Project({
-      compilerOptions: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext },
-      fileSystem: snapshotFileSystemHost(files),
-      skipAddingFilesFromTsConfig: true,
+    withQuerySession(input(files, "src/ambient.d.ts"), (session) => {
+      const consumer = "src/ambient.d.ts";
+      const host = hostForSession(session);
+      const source = session.sourceFor(consumer)!;
+      const specifier = source.imports.find((node): node is ast.StringLiteralLikeNode =>
+        ast.isStringLiteralLikeNode(node) && node.text === "@fixture/ui")!;
+      expect(resolveConsumerTarget({ session, files, consumer, specifier })).toBe(files.absolute("packages/ui/src/index.ts"));
+      expect(host.resolveFrom(consumer, "ambient-only", ModuleKind.ESNext).file).toBeUndefined();
+      expect(host.resolutionLimits).toEqual([]);
     });
-    const ambientSource = project.addSourceFileAtPath(files.absolute("src/ambient.d.ts"));
-    const resolver = createCapturedResolver(project, membership, limits);
-
-    const result = resolver.resolutionHost.resolveModuleNames?.(
-      ["@fixture/ui"], files.absolute("src/ambient.d.ts"), undefined, undefined,
-      project.getCompilerOptions(), ambientSource.compilerNode,
-    );
-    expect(result?.[0]?.resolvedFileName).toBe(files.absolute("packages/ui/src/index.ts"));
-    expect(resolver.resolveSpecifier("ambient-only", ambientSource.compilerNode)).toBeUndefined();
-    expect(limits).toEqual([]);
   });
 
   it("leaves duplicate workspace identities unresolved, skips resource-query fallback, and supports main-entry remap", () => {
@@ -165,38 +146,29 @@ describe("workspace module resolution", () => {
         exports: { ".": { custom: "./src/custom.ts", default: "./src/index.ts" } },
       }),
       "packages/one/src/index.ts": "export const value = 1;",
+      "packages/one/private.ts": "export const secret = 1;",
       "packages/one/src/custom.ts": "export const value = 2;",
       "packages/legacy/package.json": JSON.stringify({ name: "legacy", main: "./out/index.js" }),
       "packages/legacy/tsconfig.json": JSON.stringify({ compilerOptions: { rootDir: "./src", outDir: "./out" } }),
       "packages/legacy/src/index.ts": "export const legacy = 1;",
-      "consumer.ts": "import \"shared\"; import \"shared?raw\"; import \"ambiguous\"; import \"legacy\";",
+      "packages/dup1/package.json": JSON.stringify({ name: "ambiguous" }),
+      "packages/dup2/package.json": JSON.stringify({ name: "ambiguous" }),
+      "consumer.ts": "import \"shared\"; import \"shared?raw\"; import \"ambiguous\"; import \"legacy\"; import \"shared/private\";",
     }));
-    const membership = {
-      ambiguous: new Set(["ambiguous"]),
-      members: new Map<string, readonly string[]>([
-        ["shared", ["packages/one"]],
-        ["legacy", ["packages/legacy"]],
-        ["ambiguous", ["packages/one", "packages/two"]],
-      ]),
-    };
-    const project = new Project({
-      compilerOptions: { customConditions: ["custom"], module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext },
-      fileSystem: snapshotFileSystemHost(files),
-      skipAddingFilesFromTsConfig: true,
+    const roots = input(files, "consumer.ts");
+    withQuerySession({ ...roots, compilerOptions: { ...roots.compilerOptions, customConditions: ["custom"] } }, (session) => {
+      const consumer = "consumer.ts";
+      const literals = session.sourceFor(consumer)!.imports.filter(ast.isStringLiteralLikeNode);
+      const resolve = (index: number) => resolveConsumerTarget({ consumer, specifier: literals[index], files, session });
+      expect(resolve(0)).toBe(files.absolute("packages/one/src/custom.ts"));
+      expect(resolve(1)).toBeUndefined();
+      expect(() => resolve(2)).toThrow(/internal import 'ambiguous'/);
+      expect(session.resolutionOf(literals[2])).toMatchObject({
+        state: "local-missing", candidates: ["packages/dup1", "packages/dup2"],
+      });
+      expect(resolve(3)).toBe(files.absolute("packages/legacy/src/index.ts"));
+      expect(() => resolve(4)).toThrow(/internal import 'shared\/private'/);
+      expect(session.resolutionOf(literals[4])).toMatchObject({ state: "local-missing", candidates: ["packages/one"] });
     });
-    const source = project.addSourceFileAtPath(files.absolute("consumer.ts"));
-    const resolver = createCapturedResolver(project, membership);
-    const specifiers = source.getImportDeclarations().map((declaration) => declaration.getModuleSpecifier());
-
-    expect(resolver.resolveSpecifier(specifiers[0]!.compilerNode, source.compilerNode)?.resolvedFileName)
-      .toBe(files.absolute("packages/one/src/custom.ts"));
-    expect(resolver.resolveSpecifier(specifiers[1]!.compilerNode, source.compilerNode)).toBeUndefined();
-    expect(resolver.resolveSpecifier(specifiers[2]!.compilerNode, source.compilerNode)).toBeNull();
-    expect(resolver.resolveSpecifier(specifiers[3]!.compilerNode, source.compilerNode)?.resolvedFileName)
-      .toBe(files.absolute("packages/legacy/src/index.ts"));
-    expect(resolveModuleTarget({
-      compilerOptions: project.getCompilerOptions(), declaredPackages: new Set(), files,
-      importer: source.compilerNode, membership, rootDirectory: files.root, specifier: specifiers[2]!.compilerNode,
-    })).toBeNull();
   });
 });

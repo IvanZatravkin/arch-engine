@@ -8,7 +8,7 @@ export type RelationKind = "contains" | "imports" | "re-exports" | "calls" | "co
   | "type-references" | "heritage" | "jsx" | "crate-dependency" | "value-flow"
   | "entry-module" | "exposes" | "style-origin" | "extension-link";
 
-export type ConsumerRelationKind = "calls" | "entry-module" | "exposes" | "style-origin" | "imports" | "re-exports" | "extension-link";
+export type ConsumerRelationKind = "calls" | "jsx" | "entry-module" | "exposes" | "style-origin" | "imports" | "re-exports" | "extension-link";
 
 /** Providers with syntactic refusals opt into query-time incompleteness by setting this reason on refused call relations. */
 export type CallResolutionReason =

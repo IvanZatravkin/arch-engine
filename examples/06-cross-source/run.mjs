@@ -169,9 +169,12 @@ try {
   assert.ok(stale.limits.some(({ kind, detail }) => kind === "not-collected" && detail.includes("revision")));
 
   const provenance = new SnapshotFileSystem(plain).provenance;
-  assert.equal(storeCacheKey(provenance, [provider]), digest(JSON.stringify({
-    dependencyTypes: "off", fingerprint: plain.fingerprint, providers: [provider.configKey], root: plain.root, v: 6,
-  })));
+  const plainKey = storeCacheKey(provenance, [provider]);
+  const expectedKey = (v) => digest(JSON.stringify({
+    dependencyTypes: "off", fingerprint: plain.fingerprint, providers: [provider.configKey], root: plain.root, v,
+  }));
+  assert.equal(plainKey, expectedKey(8));
+  assert.notEqual(plainKey, expectedKey(7));
   const payloads = new Map();
   const cache = { get: (key) => payloads.get(key), set: (key, payload) => payloads.set(key, payload) };
   for (const extra of [{}, { cache }]) {

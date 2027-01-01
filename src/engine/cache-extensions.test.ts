@@ -121,7 +121,7 @@ describe("store cache extensions and CLI roots", () => {
       const extension = engineExtension({
         cacheKey: "support-source-query-v1",
         key,
-        collect: (context) => [{ registered: context.project?.getSourceFile(path.resolve(context.rootDirectory, "types/external.d.ts")) !== undefined }],
+        collect: (context) => [{ registered: context.session?.sourceFor(path.resolve(context.rootDirectory, "types/external.d.ts")) !== undefined }],
       }, (_facts, base) => {
         expect(base.entities.some(({ kind }) => kind === "module")).toBe(true);
         return { entities: [], families: ["extension:support"], limits: [], relations: [] };
@@ -269,12 +269,12 @@ describe("store cache extensions and CLI roots", () => {
       const allowed = parseFlags(["--dir", nested, "--cache-dir", cacheDir], ["--dir", "--cache-dir"], []);
       const first = await openInput(allowed);
       expect(first.engine.query().declarations({ name: "b" }).one().name).toBe("b");
-      const files = fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json.gz"));
+      const files = fs.readdirSync(cacheDir).filter((name) => name.endsWith(".v8.gz"));
       expect(files).toHaveLength(1);
       clearStoreCache();
       const second = await openInput(allowed);
       expect(second.engine.query().declarations({ name: "b" }).one().name).toBe("b");
-      expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith(".json.gz"))).toEqual(files);
+      expect(fs.readdirSync(cacheDir).filter((name) => name.endsWith(".v8.gz"))).toEqual(files);
     } finally {
       fs.rmSync(repoDir, { force: true, recursive: true });
       fs.rmSync(cacheDir, { force: true, recursive: true });

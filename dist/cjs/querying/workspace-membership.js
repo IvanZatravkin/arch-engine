@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.workspacePackages = exports.workspaceMembership = void 0;
+exports.workspaceMembership = void 0;
 /** Purpose: Read captured package workspace membership without consulting the host file system. */
 const node_path_1 = __importDefault(require("node:path"));
 const yaml_1 = require("yaml");
@@ -273,14 +273,3 @@ const workspaceMembership = (files, matchGlob) => {
     return { ambiguous, inputErrors, members };
 };
 exports.workspaceMembership = workspaceMembership;
-/** Package names retain all matching directories so consumers can treat ambiguity explicitly. */
-const workspacePackages = (files, matchGlob) => {
-    const { ambiguous, members } = (0, exports.workspaceMembership)(files, matchGlob);
-    const packages = new Map();
-    for (const [name, directory] of members)
-        packages.set(name, [directory]);
-    for (const [name, directories] of ambiguous)
-        packages.set(name, directories);
-    return packages;
-};
-exports.workspacePackages = workspacePackages;

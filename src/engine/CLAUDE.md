@@ -2,7 +2,7 @@
 Normalised multi-language store, typed/JSON evaluator, limits and caching. Cross-source queries join attached history or CPU evidence to source entities.
 
 ## What lives here
-- `open.ts`, `provider.ts`, `typescript.ts`, `typescript-options.ts`, `rust-provider.ts`, `extensions.ts`: `openEngine`, `unavailable`, the `typescript` and `rust` provider specs, custom `engineExtension`.
+- `open.ts`, `provider.ts`, `typescript.ts`, `typescript-options.ts`, `rust-provider.ts`, `extensions.ts`: `openEngine`, `withTypeScriptScope`, `unavailable`, typed providers, `engineExtension`.
 - `normalise-source-tree.ts`, `normalise-source-tree-literals.ts`, `normalise-rust.ts`, `normalise-rust-architecture.ts`: Normalise language catalogs, including TypeScript call literals, into store entities and relations.
 - `store.ts`, `schema.ts`, `cache.ts`: Indexed `Store`, `Entity`/`Relation`/`Limit` schema, fingerprint-keyed in-memory/disk `StoreCache`.
 - `query.ts`, `steps.ts`, `evaluate.ts`, `limits.ts`, `call-limits.ts`, `capture-limits.ts`, `errors.ts`: `Query` builder, JSON steps, step evaluator, provider/capture limit diagnostics, `QueryError`.

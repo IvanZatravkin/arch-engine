@@ -48,7 +48,7 @@ export const collectRustModules = (
   const sourceModules: SourceModuleInput[] = Object.keys(files).filter((file) => file.endsWith(".rs")).sort()
     .map((filePath) => ({ filePath, kind: "production" }));
   const context: QueryContext = {
-    files: snapshot, layers: [], project: undefined, rootDirectory: snapshot.root,
+    files: snapshot, layers: [], session: undefined, rootDirectory: snapshot.root,
     sourceModules, sourceRoots: [],
   };
   const targetByKey = new Map(roots.map((root) => [rootKey(root.manifest, root.file), root]));
@@ -217,7 +217,7 @@ export const collectRustModules = (
     if (blocked === undefined) return module;
     return { ...module, unmodelledChildren: new Map(module.unmodelledChildren).set(blocked.name, `unsupported-module: ${blocked.detail}`) };
   });
-  const modNodes = buildModNodes(rustModules);
+  const modNodes = buildModNodes(rustModules, { includeCalls: false });
   const moduleIdByNode = new Map<string, string>();
   for (const [key, id] of fileModuleIds) moduleIdByNode.set(key, id);
   const mapInline = (mod: ModNode, parentId: string): void => {

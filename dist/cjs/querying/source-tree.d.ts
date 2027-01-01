@@ -3,7 +3,7 @@ export type SourceModuleKind = "config" | "enforcement" | "example" | "fixture" 
 export declare const isRuntimeModule: (kind: SourceModuleKind) => boolean;
 /** Builds the module fact every source-tree provider emits: the input plus its canonical path, owning layer and AST facts. */
 export declare const sourceModuleFact: (context: QueryContext, input: SourceModuleInput, absolutePath: string, ast: SourceModuleAst, extras?: Pick<SourceModuleFact, "isCrateRoot" | "crateRootKind" | "allReachableViaCfgTest" | "submoduleTargets" | "modulePath">) => SourceModuleFact;
-/** The import graph needs registered sources but no declaration or export analysis. */
+/** The import graph needs selected sources but no declaration or export analysis. */
 export declare const collectImportTree: (context: QueryContext) => {
     modules: {
         absolutePath: string;

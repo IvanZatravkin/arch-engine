@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createTreeSitterProvider = exports.treeSitterFactsKey = void 0;
 /** Purpose: Build an EngineProvider from a tree-sitter language table row and loaded runtime. */
+const source_globs_1 = require("../core/source-globs");
 const cache_1 = require("../engine/cache");
 const open_1 = require("../engine/open");
 const provider_1 = require("../engine/provider");
@@ -19,7 +20,7 @@ const treeSitterFactsKey = (factsKey) => {
 };
 exports.treeSitterFactsKey = treeSitterFactsKey;
 const contextFor = (files, sourceModules) => ({
-    files, layers: [], project: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
+    files, layers: [], session: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
 });
 const collectQuery = (row, runtime, key) => ({
     key,
@@ -36,12 +37,14 @@ const createTreeSitterProvider = (row, options) => {
     const runtime = options?.runtime;
     const key = (0, exports.treeSitterFactsKey)(row.factsKey);
     const resolverVersion = row.resolver === undefined ? "" : `:${row.resolver.version}`;
+    const normaliserVersion = row.language.id === "go" ? "v3" : row.language.id === "python" ? "v2" : "v1";
     const configKey = runtime === undefined
-        ? (0, cache_1.canonicalConfigKey)({ name: row.language.id, unavailable: true, version: "v1" })
+        ? (0, cache_1.canonicalConfigKey)({ name: row.language.id, selectionVersion: source_globs_1.SOURCE_SELECTION_VERSION, unavailable: true, version: "v1" })
         : (0, cache_1.canonicalConfigKey)({
             excludedDirectories: skip,
             globs,
-            id: `${row.language.id}:${runtime.grammarSha256}:${runtime.querySha256}:v1${resolverVersion}`,
+            id: `${row.language.id}:${runtime.grammarSha256}:${runtime.querySha256}:${normaliserVersion}${resolverVersion}`,
+            selectionVersion: source_globs_1.SOURCE_SELECTION_VERSION,
         });
     return {
         collect(files) {

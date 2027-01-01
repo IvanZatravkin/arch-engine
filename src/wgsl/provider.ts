@@ -2,7 +2,7 @@
 import { collectFactCatalog, type FactCatalog, type QueryContext } from "../querying";
 import type { ProviderOutput } from "../engine/store";
 import { canonicalConfigKey } from "../engine/cache";
-import { filesForPattern, uncapturedForPatterns } from "../core/source-globs";
+import { SOURCE_SELECTION_VERSION, filesForPattern, uncapturedForPatterns } from "../core/source-globs";
 import type { SnapshotFileSystem } from "../snapshot";
 import type { EngineProvider } from "../engine/open";
 
@@ -48,12 +48,13 @@ export const wgsl = (options: WgslProviderOptions): EngineProvider => {
       const sourceModules = [...new Set(globs.flatMap((glob) => filesForPattern(files, glob, excluded)))].sort()
         .map((filePath) => ({ filePath, kind: "production" as const }));
       const context: QueryContext = {
-        ...contextFlags, files, project: undefined, rootDirectory: files.root, sourceModules,
+        ...contextFlags, files, session: undefined, rootDirectory: files.root, sourceModules,
       };
       return collectWgslProvider(context, options.parser, universe, options.weslRoot, options.compose ?? []);
     },
     configKey: canonicalConfigKey({
       compose: options.compose ?? [], excludedDirectories: excluded, factsVersion: 7, globs, name: "wgsl", parserKey,
+      selectionVersion: SOURCE_SELECTION_VERSION,
       ...(options.weslRoot === undefined ? {} : { weslRoot: options.weslRoot }),
     }),
     excludedDirectories: excluded,

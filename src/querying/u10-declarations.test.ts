@@ -1,11 +1,38 @@
+import { requireQuerySession, sourceTreeQuery } from "./index";
 import { describe, expect, it } from "@jest/globals";
-import { SyntaxKind } from "ts-morph";
+import * as ast from "typescript7/ast";
 
 import { withArchitectureFixture } from "../testing";
-import { collectDeclarationAssociations } from "./declaration-evidence";
-import { declarationOwnerOf } from "./source-module-ast";
+import type { ReviewSourceTree } from "./typescript-evidence";
 
 describe("canonical declaration associations", () => {
+  it("projects top-level binding patterns once without merging the exported names into one identity", () => {
+    withArchitectureFixture({
+      "src/index.ts": [
+        "export const { a: first, b } = load('data');",
+        "const [one, , three] = [1, 2, 3];",
+        "function load(source: string) { const { length } = source; return { a: length, b: 2 }; }",
+      ].join("\n"),
+    }, (context) => {
+      const session = requireQuerySession(context);
+      const [ordinary] = sourceTreeQuery.collect(context);
+      const [review] = sourceTreeQuery.collect({ ...context, includeTypeImportEdges: true, includeEndPositions: true });
+      for (const tree of [ordinary, review]) {
+        const variables = tree.declarations.filter(({ kind }) => kind === "variable");
+        expect(variables.map(({ name, line, column }) => [name, line, column])).toEqual([
+          ["{ a: first, b }", 1, 14], ["[one, , three]", 2, 7],
+        ]);
+        expect(tree.callLiterals?.find(({ value }) => value === "data")?.owner.name).toBe("{ a: first, b }");
+        expect(tree.exports.map(({ exportedName }) => exportedName).sort()).toEqual(["b", "first"]);
+        expect(tree.exports.every(({ target }) => target === undefined)).toBe(true);
+      }
+      const source = session.sourceFor("src/index.ts")!;
+      const pattern = source.statements.filter(ast.isVariableStatement)[0].declarationList.declarations[0];
+      expect(session.declarationAt(pattern)).toBeUndefined();
+      expect(session.declarationAt(pattern.name)).toBeUndefined();
+    });
+  });
+
   it("retains overload occurrences, real owners, callable/type-only facts and JSX components", () => {
     withArchitectureFixture({
       "src/view.tsx": [
@@ -25,10 +52,11 @@ describe("canonical declaration associations", () => {
         "}",
         "const view = <Widget label=\"ok\" format={() => \"\"} />;",
       ].join("\n"),
-    }, ({ project, rootDirectory }) => {
-      const source = project.getSourceFile(`${rootDirectory}/src/view.tsx`)!;
-      const associations = collectDeclarationAssociations([source], rootDirectory);
-      const declarations = associations.declarations;
+    }, (context) => {
+      const session = requireQuerySession(context);
+      const source = session.sourceFor("src/view.tsx")!;
+      const [tree] = sourceTreeQuery.collect({ ...context, includeTypeImportEdges: true, includeEndPositions: true });
+      const declarations = (tree as ReviewSourceTree).typescriptEvidence!.declarations;
 
       const widgets = declarations.filter(({ ref }) => ref.name === "Widget");
       expect(widgets.map(({ ref }) => ref.start)).toHaveLength(2);
@@ -62,13 +90,13 @@ describe("canonical declaration associations", () => {
       expect(seed?.owner?.kind).toBe("constructor");
       expect(seed?.owner?.qualifiedName).toBe("Panel.constructor");
 
-      const widget = source.getDescendantsOfKind(SyntaxKind.FunctionDeclaration).find((node) => node.getName() === "Widget")!;
-      expect(associations.declarationAt(widget.getNameNode())).toEqual(widgets[0]?.ref);
-      expect(associations.declarationAt(widget.compilerNode)).toEqual(widgets[0]?.ref);
-      const parameter = widget.getParameters()[0]!;
-      expect(associations.declarationAt(parameter)).toBeUndefined();
-      expect(associations.declarationAt(source)).toBeUndefined();
-      expect(declarationOwnerOf(widget)).toBeUndefined();
+      const widget = source.statements.filter(ast.isFunctionDeclaration).find((node) => node.name?.text === "Widget")!;
+      expect(session.declarationAt(widget.name)).toEqual(widgets[0]?.ref);
+      expect(session.declarationAt(widget)).toEqual(widgets[0]?.ref);
+      const parameter = widget.parameters[0]!;
+      expect(session.declarationAt(parameter)).toBeUndefined();
+      expect(session.declarationAt(source)).toBeUndefined();
+      expect(widgets[0]?.owner).toBeUndefined();
 
       const topLevelView = declarations.find(({ ref }) => ref.name === "view");
       expect(topLevelView?.owner).toBeUndefined();

@@ -4,14 +4,21 @@
 
 It is built for coding agents and architecture checks. A query is a JSON list of steps over a snapshot of a directory or Git revision. The engine never runs your code, and when it cannot see something it says so instead of returning a confident zero.
 
-## Three questions
+## Install
 
-You need Node 22.20 or newer and pnpm 11.20.
+arch-engine is not published to npm. You need Node 22.20 or newer and pnpm 11.20. Clone it, pack it, and install the archive in your project (`../your-project` below):
 
 ```sh
 git clone https://github.com/IvanZatravkin/arch-engine arch-engine && cd arch-engine
 pnpm install --frozen-lockfile
+pnpm pack
+cd ../your-project
+npm install ../arch-engine/arch-engine-0.2.6.tgz
 ```
+
+## Three questions
+
+To run the examples, go back to the checkout from [Install](#install) (`cd ../arch-engine`).
 
 The built CLI is checked in under `dist/`. In a project that installs the package, the same command is `arch-engine`.
 
@@ -177,7 +184,7 @@ node dist/cjs/cli/main.js query --dir examples/02-rust-hot-loop/fixtures/hot-loo
 | Rust | Modules, `use` edges, Cargo crates and workspace dependencies, syntactic call sites and resolved bare/qualified function and macro calls, `unsafe`, lint attrs and `#[ignore]` tests | bundled `tree-sitter-rust` grammar and `web-tree-sitter`; optional `toml-eslint-parser` |
 | WGSL | Shader declarations, Naga 30 IR, and opt-in captured-fragment composition | bundled Naga bridge (nothing extra) |
 | Python | Declarations, classes, methods, fields, syntactic import/call/literal sites, and scope-resolved import/call relations | bundled `tree-sitter-python` grammar and `web-tree-sitter` |
-| Go | Declarations, methods, struct fields, and syntactic import/call/literal sites | bundled `tree-sitter-go` grammar and `web-tree-sitter` |
+| Go | Declarations and which are exported, methods, struct fields, and syntactic import/call/literal sites | bundled `tree-sitter-go` grammar and `web-tree-sitter` |
 | Ruby | Modules, classes, methods, constants, and syntactic import/call/literal sites | bundled `tree-sitter-ruby` grammar and `web-tree-sitter` |
 | YAML | Keys and list items with their paths and locations | nothing extra |
 
@@ -205,9 +212,13 @@ ui-never-reaches-store  write   resolved  1        src/store/db.ts:1
 
 The gate fails if the scope matches no files, if the target disappears, or if the required anchor (`writeRecord`) is renamed. The [rule guide](docs/reference.md#rule-diagnostics) covers baselines, flags and graph coverage. More runnable rules: [worker reachability](examples/01-worker-reachability/run.mjs), [Rust hot loops](examples/02-rust-hot-loop/run.mjs), [WGSL helpers](examples/03-wgsl-naga-helpers/run.mjs) and [callers across barrels](examples/04-ts-barrel-alias-callers/run.mjs).
 
+`arch-engine owners` checks the shared helpers you list in `arch-owners.json` and writes them into `ARCHLENS.md` files beside the code; with `--check` it reports drift without writing.
+
 ## Use it in code
 
-The same queries run from TypeScript, and rules are plain functions over the results:
+The same queries run from TypeScript. Rules are plain functions over the results. [Typed extensions](docs/reference.md#typescript-query-extensions) use the version 2 querying contract and a scoped TypeScript 7 session.
+
+**Breaking change for extension authors.** The engine now owns the compiler for all TypeScript queries. The project adapters have been removed. Follow the [migration example](docs/reference.md#migrate-a-project-based-extension) to resolve imports and print nodes in the owning session.
 
 ```ts
 import { openEngine, typescript } from "arch-engine/engine";
@@ -230,6 +241,6 @@ const callers = engine.query()
 
 ## Status and licence
 
-Early release, before 1.0: expect the API to change. Queries carry a format version (`"v":1`). It is not on the npm registry yet; install it from a packed tarball (`pnpm pack`) as a `file:` dependency, or pin an exact commit containing the checked-in `dist/`.
+Early release, before 1.0. Expect the API to change. Queries carry a format version (`"v":1`). You can also pin an exact commit containing the checked-in `dist/`.
 
 MIT licensed. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Every entrypoint, query step, option and limit is in the [reference](docs/reference.md).

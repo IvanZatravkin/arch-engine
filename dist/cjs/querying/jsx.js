@@ -1,15 +1,59 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.jsxIntrinsicName = exports.createJsxQuery = void 0;
 /** Purpose: Select JSX elements by configured syntax and resolved package origins. */
-const ts_morph_1 = require("ts-morph");
-const symbols_1 = require("./symbols");
+const ast = __importStar(require("typescript7/ast"));
 const index_1 = require("./index");
-const matchesOrigin = (node, selector) => (0, symbols_1.comesFromPackageExport)(node, selector) ||
-    (ts_morph_1.Node.isPropertyAccessExpression(node) &&
-        (0, symbols_1.comesFromPackageExport)(node.getExpression(), selector));
-const jsxIntrinsicName = (tag) => ts_morph_1.Node.isIdentifier(tag) && /^[a-z]/u.test(tag.getText()) ? tag.getText() : undefined;
+const legacy_position_1 = require("./legacy-position");
+const ts7_session_syntax_1 = require("./ts7-session-syntax");
+const ts7_symbols_1 = require("./ts7-symbols");
+const matchesOrigin = (session, node, selector) => (0, ts7_symbols_1.comesFromPackageExport)(session, node, selector) ||
+    (ast.isPropertyAccessExpression(node) && (0, ts7_symbols_1.comesFromPackageExport)(session, node.expression, selector));
+const jsxIntrinsicName = (tag) => ast.isIdentifier(tag) && /^[a-z]/u.test(tag.getText()) ? tag.getText() : undefined;
 exports.jsxIntrinsicName = jsxIntrinsicName;
+const openingElements = (source) => {
+    const elements = [];
+    const visit = (node) => {
+        if (ast.isJsxOpeningLikeElement(node))
+            elements.push(node);
+        node.forEachChild(visit);
+    };
+    visit(source);
+    return elements;
+};
 const createJsxQuery = (config) => {
     if (config.id.trim().length === 0)
         throw new Error("JSX query id must be non-empty.");
@@ -21,41 +65,44 @@ const createJsxQuery = (config) => {
     return {
         key,
         collect: (context) => {
+            const session = (0, index_1.requireQuerySession)(context);
             const production = new Set(context.sourceModules
                 .filter(({ kind }) => (0, index_1.isRuntimeModule)(kind)).map(({ filePath }) => filePath));
-            return (0, index_1.requireQueryProject)(context).getSourceFiles().flatMap((source) => {
-                const filePath = (0, symbols_1.projectPath)(source, context.rootDirectory);
-                if (!production.has(filePath))
+            return [...production].flatMap((filePath) => {
+                if (!/\.[cm]?[jt]sx?$/iu.test(filePath))
                     return [];
-                const elements = [
-                    ...source.getDescendantsOfKind(ts_morph_1.SyntaxKind.JsxOpeningElement),
-                    ...source.getDescendantsOfKind(ts_morph_1.SyntaxKind.JsxSelfClosingElement),
-                ].sort((left, right) => left.getStart() - right.getStart());
+                const source = (0, ts7_session_syntax_1.selectedSource)(session, filePath);
+                const elements = openingElements(source);
+                if (elements.length === 0)
+                    return [];
+                const checked = (0, ts7_session_syntax_1.isChecked)(session, source);
+                if (checked)
+                    (0, ts7_symbols_1.primeSymbols)(session, elements.map(({ tagName }) => tagName));
                 return elements.flatMap((element) => {
-                    const tag = element.getTagNameNode();
+                    const tag = element.tagName;
                     const tagName = tag.getText();
                     const intrinsic = jsxIntrinsicName(tag);
-                    const origins = (config.origins ?? []).filter((selector) => matchesOrigin(tag, selector));
+                    const origins = checked ? (config.origins ?? []).filter((selector) => matchesOrigin(session, tag, selector)) : [];
                     const selected = (config.intrinsics?.includes(intrinsic ?? "") ?? false) ||
                         origins.length > 0 ||
                         (config.intrinsics === undefined && config.origins === undefined);
                     if (!selected)
                         return [];
                     return [{
-                            attributes: element.getAttributes().flatMap((attribute) => {
-                                if (!ts_morph_1.Node.isJsxAttribute(attribute))
+                            attributes: element.attributes.properties.flatMap((attribute) => {
+                                if (!ast.isJsxAttribute(attribute))
                                     return [];
-                                const name = attribute.getNameNode().getText();
+                                const name = attribute.name.getText();
                                 return config.attributes?.includes(name) === false
                                     ? []
-                                    : [{ name, value: attribute.getInitializer()?.getText() ?? "" }];
+                                    : [{ name, value: attribute.initializer?.getText() ?? "" }];
                             }),
                             filePath,
                             intrinsic,
-                            line: element.getStartLineNumber(),
+                            line: (0, legacy_position_1.legacyPosition)(element).line,
                             origins,
                             tag: tagName,
-                            target: (0, symbols_1.identitiesOf)(tag, context.rootDirectory),
+                            target: checked ? (0, ts7_symbols_1.identitiesOf)(session, tag, context.rootDirectory) : [],
                         }];
                 });
             });

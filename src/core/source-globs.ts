@@ -1,11 +1,9 @@
 /** Purpose: Select the source files a config's globs name, from the snapshot's file list. */
-import path from "node:path";
-
 import { LANGUAGE_REGISTRY, getLanguage } from "../languages";
 import type { SnapshotFileSystem } from "../snapshot";
 
 const escapeRegex = (value: string): string => value.replace(/[|\\{}()[\]^$+?.]/gu, "\\$&");
-// TypeScript extensions stay case-sensitive for ts-morph compatibility; all other registered extensions match case-insensitively.
+// Only the TypeScript provider requires exact extension case in wildcard globs.
 const caseInsensitiveExtensions = new Set(
   LANGUAGE_REGISTRY.filter((entry) => entry.collector !== "typescript")
     .flatMap((entry) => entry.extensions.map((ext) => ext.slice(1).toLowerCase())),
@@ -62,45 +60,25 @@ export const SOURCE_GLOB = getLanguage("typescript")!.sourceGlobs[0]!;
 const sourcePattern = globRegex(SOURCE_GLOB);
 export const isSourceFile = (filePath: string): boolean => sourcePattern.test(filePath) && !/\.d\.[cm]?ts$/u.test(filePath);
 
-/** The directory a walk would start from: the literal prefix, or the nearest existing ancestor of it. */
-const walkRoot = (files: SnapshotFileSystem, pattern: string): string => {
-  const wildcard = pattern.search(/[?*{]/u);
-  const prefix = (wildcard < 0 ? pattern : pattern.slice(0, wildcard)).replace(/\/$/u, "");
-  if (wildcard < 0 && files.fileExists(files.absolute(prefix))) return path.posix.dirname(prefix) === "." ? "" : path.posix.dirname(prefix);
-  let directory = prefix;
-  while (directory !== "" && !files.directoryExists(files.absolute(directory))) {
-    directory = path.posix.dirname(directory) === "." ? "" : path.posix.dirname(directory);
-  }
-  return directory;
-};
-
-/** A directory is excluded when it is, or lies under, one of the config's excluded directories. */
+/** A path is excluded when it is, or lies under, one of the config's excluded directories. */
 export const isExcludedDirectory = (directory: string, excludedDirectories: readonly string[]): boolean =>
   excludedDirectories.some((entry) => directory === entry || directory.startsWith(`${entry}/`));
 
 const matchesPattern = (
-  files: SnapshotFileSystem,
   pattern: string,
   excludedDirectories: readonly string[],
 ): ((filePath: string) => boolean) => {
   const matcher = globRegex(pattern);
-  const root = walkRoot(files, pattern);
-  return (filePath: string): boolean => {
-    if (!matcher.test(filePath)) return false;
-    for (let directory = path.posix.dirname(filePath); directory !== "." && directory !== root && directory !== ""; directory = path.posix.dirname(directory)) {
-      if (isExcludedDirectory(directory, excludedDirectories)) return false;
-    }
-    return true;
-  };
+  return (filePath: string): boolean => matcher.test(filePath) && !isExcludedDirectory(filePath, excludedDirectories);
 };
 
-/** Captured files matching the pattern, outside excluded directories below the walk root. */
+/** Captured files matching the pattern outside excluded directories. */
 export const filesForPattern = (
   files: SnapshotFileSystem,
   pattern: string,
   excludedDirectories: readonly string[],
 ): string[] => {
-  const matches = matchesPattern(files, pattern, excludedDirectories);
+  const matches = matchesPattern(pattern, excludedDirectories);
   return files.listFiles().filter((filePath) => files.text(filePath) !== undefined && matches(filePath));
 };
 
@@ -110,9 +88,59 @@ export const uncapturedForPatterns = (
   patterns: readonly string[],
   excludedDirectories: readonly string[],
 ): string[] => {
-  const matchers = patterns.map((pattern) => matchesPattern(files, pattern, excludedDirectories));
+  const matchers = patterns.map((pattern) => matchesPattern(pattern, excludedDirectories));
   return [...new Set(files.provenance.limits
     .filter(({ kind }) => kind !== "directory")
     .map(({ path: filePath }) => filePath)
     .filter((filePath) => matchers.some((matches) => matches(filePath))))].sort();
+};
+
+const expandBraceOnce = (pattern: string): readonly string[] => {
+  const open = pattern.indexOf("{");
+  const close = open < 0 ? -1 : pattern.indexOf("}", open);
+  if (open < 0 || close < 0) return [pattern];
+  const prefix = pattern.slice(0, open);
+  const suffix = pattern.slice(close + 1);
+  return pattern.slice(open + 1, close).split(",").map((choice) => `${prefix}${choice}${suffix}`);
+};
+
+/** Expand brace alternations; returns undefined when expansion is too complex or unbalanced to disprove safely. */
+export const expandGlobBraces = (pattern: string): readonly string[] | undefined => {
+  let results = [pattern];
+  for (let pass = 0; pass < 4 && results.some((item) => item.includes("{")); pass += 1) {
+    const next = results.flatMap(expandBraceOnce);
+    if (next.length > 64) return undefined;
+    results = next;
+  }
+  return results.some((item) => item.includes("{")) ? undefined : results;
+};
+
+/** Bumped when source/exclusion selection semantics change so stale cached stores miss. */
+export const SOURCE_SELECTION_VERSION = 2;
+
+export const literalDirectoryPrefix = (glob: string): string => {
+  const directories = glob.split("/").slice(0, -1);
+  const end = directories.findIndex((segment) => /[?*{]/u.test(segment));
+  return directories.slice(0, end < 0 ? directories.length : end).join("/");
+};
+
+const directoriesOverlap = (left: string, right: string): boolean =>
+  left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+
+/** Literal directory prefixes can disprove overlap only when their paths are disjoint. */
+export const directoryCouldMatchGlob = (
+  directory: string,
+  excludedDirectories: readonly string[],
+  queryGlob: string,
+  sourceGlob?: string,
+): boolean => {
+  const omitted = directory === "." ? "" : directory.replace(/\/+$/u, "");
+  if (omitted !== "" && isExcludedDirectory(omitted, excludedDirectories)) return false;
+  const prefix = literalDirectoryPrefix(queryGlob);
+  if (prefix !== "" && isExcludedDirectory(prefix, excludedDirectories)) return false;
+  const sourcePrefix = sourceGlob === undefined ? "" : literalDirectoryPrefix(sourceGlob);
+  if (sourcePrefix !== "" && isExcludedDirectory(sourcePrefix, excludedDirectories)) return false;
+  return (prefix === "" || omitted === "" || directoriesOverlap(omitted, prefix)) &&
+    (sourcePrefix === "" || omitted === "" || directoriesOverlap(omitted, sourcePrefix)) &&
+    (prefix === "" || sourcePrefix === "" || directoriesOverlap(prefix, sourcePrefix));
 };

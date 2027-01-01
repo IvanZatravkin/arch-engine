@@ -1,37 +1,4 @@
 "use strict";
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
@@ -41,6 +8,7 @@ exports.openInput = exports.providersFor = exports.EVIDENCE_FLAGS = exports.INPU
 const node_crypto_1 = require("node:crypto");
 const node_fs_1 = __importDefault(require("node:fs"));
 const node_path_1 = __importDefault(require("node:path"));
+const web_tree_sitter_1 = require("web-tree-sitter");
 const source_globs_1 = require("../core/source-globs");
 const engine_1 = require("../engine");
 const capture_limits_1 = require("../engine/capture-limits");
@@ -89,7 +57,7 @@ const capture = (flags) => {
 };
 const loadRustParser = async () => {
     try {
-        const { Language, Parser } = await Promise.resolve().then(() => __importStar(require("web-tree-sitter")));
+        const { Language, Parser } = await import("web-tree-sitter");
         await Parser.init();
         const wasm = node_fs_1.default.readFileSync((0, engine_1.rustParserWasmPath)());
         const parser = new Parser();
@@ -116,9 +84,8 @@ const loadTreeSitterProvider = async (entry) => {
         return (0, engine_1.unavailable)(entry.id, `${entry.displayName} files exist but no tree-sitter query table is registered`);
     }
     try {
-        const { Language } = await Promise.resolve().then(() => __importStar(require("web-tree-sitter")));
         const runtime = await (0, tree_sitter_1.loadTreeSitterLanguage)(row, {
-            loadLanguage: (wasmPath) => Language.load(node_fs_1.default.readFileSync(wasmPath)),
+            loadLanguage: (wasmPath) => web_tree_sitter_1.Language.load(node_fs_1.default.readFileSync(wasmPath)),
             wasmPath: (0, tree_sitter_1.grammarWasmPath)(entry.id),
         });
         return (0, tree_sitter_1.createTreeSitterProvider)(row, { runtime });
@@ -152,67 +119,24 @@ const loadLanguageProvider = async (entry, snapshot, tsconfig) => {
     }
 };
 const ALL_PROVIDERS = languages_1.LANGUAGE_REGISTRY.map(({ id }) => id);
-const providerExtensions = (name) => provider_1.providerGlobs[name].flatMap((glob) => {
-    const brace = /\.(\{[a-z\d,]+\})$/iu.exec(glob);
-    if (brace !== null)
-        return brace[1].slice(1, -1).split(",");
-    const plain = /\.([a-z\d]+)$/iu.exec(glob);
-    return plain === null ? [] : [plain[1]];
-});
-const expandBraceOnce = (pattern) => {
-    const open = pattern.indexOf("{");
-    const close = open < 0 ? -1 : pattern.indexOf("}", open);
-    if (open < 0 || close < 0)
-        return [pattern];
-    const prefix = pattern.slice(0, open);
-    const suffix = pattern.slice(close + 1);
-    return pattern.slice(open + 1, close).split(",").map((choice) => `${prefix}${choice}${suffix}`);
-};
-const expandBraces = (pattern) => {
-    let results = [pattern];
-    for (let pass = 0; pass < 4 && results.some((item) => item.includes("{")); pass += 1) {
-        results = results.flatMap(expandBraceOnce).slice(0, 32);
-    }
-    return results;
-};
-const globMatchesProviderExtension = (name, glob) => expandBraces(glob).some((expanded) => {
+const globMatchesProviderExtension = (name, glob) => ((0, source_globs_1.expandGlobBraces)(glob) ?? [glob]).some((expanded) => {
     const match = /\.([a-z\d]+)$/iu.exec(expanded);
     return match !== null && (0, provider_1.isProviderInput)(name, `__probe__.${match[1]}`);
 });
-const uncapturedDirectoryMatchesGlob = (dir, name, glob) => {
-    const pattern = (0, source_globs_1.globRegex)(glob);
-    const candidates = [];
-    for (const ext of providerExtensions(name)) {
-        candidates.push(`${dir}/__probe__.${ext}`, `${dir}/__probe__/__probe__.${ext}`);
-        for (const expanded of expandBraces(glob)) {
-            const replaceWildcards = (value) => value
-                .replace(/\/\*\*$/u, `/__probe__.${ext}`)
-                .replace(/\/\*$/u, `/__probe__.${ext}`)
-                .replace(/^\*\*$/u, `__probe__.${ext}`)
-                .replace(/\*\*/gu, "__probe__")
-                .replace(/\*/gu, "__probe__")
-                .replace(/\?/gu, "x");
-            const probed = replaceWildcards(expanded);
-            candidates.push(probed, `${probed}.${ext}`);
-            if (expanded.startsWith("**/")) {
-                const inner = replaceWildcards(expanded.slice(3));
-                candidates.push(`${dir}/${inner}`, `${dir}/${inner}.${ext}`);
-            }
-        }
-    }
-    return candidates.some((candidate) => (candidate === dir || candidate.startsWith(`${dir}/`)) &&
-        pattern.test(candidate) &&
-        (0, provider_1.isProviderInput)(name, candidate));
-};
+const isPrunableBeforeProvider = (step) => step[0] === "files" || step[0] === "declarations" || step[0] === "packages" || step[0] === "members" ||
+    (step[0] === "sites" && step[1]?.target === undefined);
 const neededProviders = (snapshot, paths, steps) => {
     if (steps === undefined || steps.some(([name]) => name === "repositoryFiles"))
         return undefined;
     const detected = new Set(ALL_PROVIDERS.filter((name) => paths.some((filePath) => (0, provider_1.isProviderInput)(name, filePath))));
-    const providerStep = steps.find((step) => step[0] === "provider");
-    if (providerStep !== undefined && ALL_PROVIDERS.includes(providerStep[1])) {
-        const chosen = providerStep[1];
-        if (detected.has(chosen))
-            return new Set([chosen]);
+    const providerIndex = steps.findIndex((step) => step[0] === "provider");
+    if (providerIndex >= 0) {
+        if (providerIndex > 0 && steps.slice(0, providerIndex).every(isPrunableBeforeProvider)) {
+            const chosen = steps[providerIndex][1];
+            if (ALL_PROVIDERS.includes(chosen) && detected.has(chosen))
+                return new Set([chosen]);
+        }
+        return undefined;
     }
     const hasRust = detected.has("rust");
     const first = steps[0];
@@ -236,7 +160,7 @@ const neededProviders = (snapshot, paths, steps) => {
                     matched.add(name);
                 }
                 else if (snapshot.uncaptured.some((entry) => entry.kind === "directory" && entry.reason !== "dependency-or-vcs-directory" &&
-                    !(0, source_globs_1.isExcludedDirectory)(entry.path, provider_1.excluded) && filter.globs.some((glob) => uncapturedDirectoryMatchesGlob(entry.path, name, glob)))) {
+                    filter.globs.some((glob) => (0, source_globs_1.directoryCouldMatchGlob)(entry.path, provider_1.excluded, glob)))) {
                     matched.add(name);
                 }
             }

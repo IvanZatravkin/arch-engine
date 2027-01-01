@@ -3,7 +3,7 @@ import type { SnapshotIdentity } from "../snapshot";
 export type EntityKind = "package" | "module" | "declaration" | "member" | "site" | "file" | "extension";
 export type SiteKind = "call" | "construct" | "reference" | "type-reference" | "import" | "use" | "literal" | "jsx" | "test-module" | "unsafe" | "lint-attribute" | "ignored-test" | "initializer";
 export type RelationKind = "contains" | "imports" | "re-exports" | "calls" | "constructs" | "references" | "type-references" | "heritage" | "jsx" | "crate-dependency" | "value-flow" | "entry-module" | "exposes" | "style-origin" | "extension-link";
-export type ConsumerRelationKind = "calls" | "entry-module" | "exposes" | "style-origin" | "imports" | "re-exports" | "extension-link";
+export type ConsumerRelationKind = "calls" | "jsx" | "entry-module" | "exposes" | "style-origin" | "imports" | "re-exports" | "extension-link";
 /** Providers with syntactic refusals opt into query-time incompleteness by setting this reason on refused call relations. */
 export type CallResolutionReason = "dispatch" | "ambiguous" | "unresolved" | "external" | "builtin" | "dynamic" | "star-import" | "reassigned" | "conditional-import";
 /** `endLine` and `endColumn` are 1-based; the column is the one after the last character. */

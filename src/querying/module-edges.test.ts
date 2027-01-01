@@ -37,14 +37,13 @@ describe("module import relations", () => {
         require("./value");
       `,
     }, (context) => {
-      context.project.compilerOptions.set({ allowJs });
       const model = modelWithResolvedImports(context);
       expect(model.moduleEdges.toArray().map(({ specifier, target }) => ({ specifier, target }))).toEqual([
         { specifier: "./value", target: "src/value.ts" },
         { specifier: "./value", target: "src/value.ts" },
         { specifier: "./value", target: "src/value.ts" },
       ]);
-    });
+    }, { compilerOptions: { allowJs } });
   });
 
   it.each(["ts", "mjs"])("follows Node-created require in %s without following local lookalikes", (extension) => {
@@ -63,10 +62,9 @@ describe("module import relations", () => {
         require("./value");
       `,
     }, (context) => {
-      context.project.compilerOptions.set({ allowJs: false });
       const model = modelWithResolvedImports(context);
       expect(model.moduleEdges.toArray().map(({ target }) => target)).toEqual(["src/value.ts", "src/value.ts"]);
-    });
+    }, { compilerOptions: { allowJs: false } });
   });
 
   it("follows createRequire imported with CommonJS destructuring and TypeScript import-equals", () => {
@@ -137,7 +135,6 @@ describe("module import relations", () => {
       "src/namespace.js": "import * as require from './loader'; require('./missing');",
       "src/equals.ts": "import require = require('./loader'); require('./missing');",
     }, (context) => {
-      context.project.compilerOptions.set({ allowJs });
       const model = modelWithResolvedImports(context);
       expect(model.moduleEdges.toArray().map(({ consumer, kind, target }) => ({ consumer, kind, target }))).toEqual([
         { consumer: "src/default.js", kind: "import", target: "src/loader.ts" },
@@ -145,7 +142,7 @@ describe("module import relations", () => {
         { consumer: "src/named.js", kind: "import", target: "src/loader.ts" },
         { consumer: "src/namespace.js", kind: "import", target: "src/loader.ts" },
       ]);
-    });
+    }, { compilerOptions: { allowJs } });
   });
 
   it("resolves each syntax with its compiler import mode, including dynamic import from CommonJS", () => {
@@ -231,13 +228,12 @@ describe("module import relations", () => {
     const body = "function run() { { function require(name) { return name; } require('./shadowed'); } return require('./value'); }";
     for (const prefix of ["", "'another directive'; 'use strict';"]) {
       withArchitectureFixture({ "src/consumer.cjs": prefix + body, "src/value.ts": "export const value = 1;" }, (context) => {
-        context.project.compilerOptions.set({ allowJs });
         const collect = () => modelWithResolvedImports(context);
         if (!prefix) expect(collect).toThrow(/Annex B scope/u);
         else expect(collect().moduleEdges.toArray()).toEqual([
           expect.objectContaining({ consumer: "src/consumer.cjs", kind: "require", target: "src/value.ts" }),
         ]);
-      });
+      }, { compilerOptions: { allowJs } });
     }
   });
 

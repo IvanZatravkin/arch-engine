@@ -25,6 +25,7 @@ describe("the step list", () => {
     ["repositoryFiles after another step", [["files"], ["repositoryFiles"]]],
     ["a where without attrs", [["files"], ["where", {}]]],
     ["a bad heritage kind", [["declarations"], ["heritage", "mixes"]]],
+    ["a missing heritage kind", [["declarations"], ["heritage"]]],
   ])("rejects %s as invalid-step", (_name, input) => {
     expect(() => parseQuery(input as string)).toThrow(QueryError);
     try {
@@ -32,6 +33,10 @@ describe("the step list", () => {
     } catch (error) {
       expect((error as QueryError).code).toBe("invalid-step");
     }
+  });
+
+  it.each(["extends", "implements"])("accepts explicit heritage kind %s", (kind) => {
+    expect(parseQuery([["declarations"], ["heritage", kind]])).toEqual([["declarations"], ["heritage", kind]]);
   });
 
   it("runs the same through the builder and through its JSON", async () => {

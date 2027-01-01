@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "@jest/globals";
 
 import { loadParser } from "../engine/navigation.fixture";
 import { collectRustCrateTree } from "./crate-tree";
-import type { RustParser } from "./syntax";
+import { cachedRustParser, type RustParser } from "./syntax";
 
 let parser: RustParser;
 
@@ -11,6 +11,38 @@ beforeAll(async () => { parser = await loadParser(); });
 const tree = (files: Readonly<Record<string, string>>) => collectRustCrateTree(files, Object.keys(files), parser);
 
 describe("Rust crate tree", () => {
+  it("reuses source parses across crate trees without reusing the first tree's file path", () => {
+    const manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    const sharedSource = "pub fn shared() {}";
+    let parseCount = 0;
+    let deleteCount = 0;
+    const cached = cachedRustParser({
+      parse(source) {
+        parseCount += 1;
+        const tree = parser.parse(source);
+        if (tree === null) return null;
+        return { rootNode: tree.rootNode, delete() { deleteCount += 1; tree.delete?.(); } };
+      },
+    });
+    const revisions: Record<string, string>[] = [
+      { "Cargo.toml": manifest, "src/lib.rs": "pub mod old;", "src/old.rs": sharedSource },
+      { "Cargo.toml": manifest, "src/lib.rs": "pub mod fresh;", "src/fresh.rs": sharedSource },
+    ];
+    const moduleFiles: string[][] = [];
+    try {
+      for (const files of revisions) {
+        const result = collectRustCrateTree(files, Object.keys(files), cached);
+        moduleFiles.push(result.modules.map(({ file }) => file).sort());
+      }
+    } finally {
+      cached.dispose();
+    }
+
+    expect(moduleFiles).toEqual([["src/lib.rs", "src/old.rs"], ["src/fresh.rs", "src/lib.rs"]]);
+    expect(parseCount).toBe(3);
+    expect(deleteCount).toBe(3);
+  });
+
   it("collects every workspace and a standalone crate with inherited dependencies", () => {
     const result = tree({
       "one/Cargo.toml": "[workspace]\nmembers = [\".\"]\n[package]\nname = \"one\"\nversion = \"0.1.0\"\n[workspace.dependencies]\nremote = \"1.2\"\n[dependencies]\nremote.workspace = true\n",
@@ -121,5 +153,24 @@ describe("Rust crate tree", () => {
     expect(result.uses).toContainEqual(expect.objectContaining({
       from: "deep_pkg::app", to: "deep_pkg::t3", path: "crate::t3::SharedLeaf",
     }));
+  });
+
+  it("keeps a file child under its inline module when that child sorts later", () => {
+    const result = tree({
+      "Cargo.toml": "[workspace]\nmembers = [\".\"]\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+      "src/lib.rs": "pub mod rest;",
+      "src/rest.rs": "pub mod utils { pub mod helper_process; pub mod helper_process_test; }",
+      "src/rest/utils/helper_process.rs": "pub fn helper_output() {}",
+      "src/rest/utils/helper_process_test.rs": "use super::helper_process::helper_output;\nfn test() { helper_output(); }",
+    });
+
+    expect(result.uses).toContainEqual({
+      from: "app::rest::utils::helper_process_test",
+      fromCrate: "app",
+      to: "app::rest::utils::helper_process",
+      toCrate: "app",
+      path: "super::helper_process::helper_output",
+      anchor: { file: "src/rest/utils/helper_process_test.rs", line: 1 },
+    });
   });
 });

@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
-import { excludedDirectory, planCapture, type CaptureOptions } from "./capture";
+import { captureTier, excludedDirectory, planCapture, type CaptureOptions, type CaptureTier } from "./capture";
 import { createSnapshot, type Snapshot, type UncapturedEntry } from "./snapshot";
 
 export const runGitCapture = (
@@ -73,7 +73,8 @@ export const captureGit = (repository: string, revision: string, options: Captur
   const uncaptured: UncapturedEntry[] = [];
   const excluded = new Set<string>();
   const regular = new Map<string, TreeEntry>();
-  const symlinks: TreeEntry[] = [];
+  const candidates: (TreeEntry & { readonly tier: CaptureTier })[] = [];
+  const symlinks: { readonly entry: TreeEntry; readonly tier: CaptureTier }[] = [];
   for (const entry of entries) {
     const directory = excludedDirectory(entry.path);
     if (directory !== undefined) {
@@ -81,24 +82,32 @@ export const captureGit = (repository: string, revision: string, options: Captur
       excluded.add(directory);
     } else if (entry.mode === "160000") uncaptured.push({ kind: "directory", path: entry.path, reason: "nested-repository" });
     else if (entry.type !== "blob") uncaptured.push({ kind: "directory", path: entry.path, reason: "not-selected" });
-    else if (entry.mode === "120000") symlinks.push(entry);
-    else regular.set(entry.path, entry);
+    else if (entry.mode === "120000") {
+      const tier = captureTier(entry.path, options);
+      if (tier === 3) uncaptured.push({ kind: "symlink", path: entry.path, reason: "not-selected" });
+      else symlinks.push({ entry, tier });
+    } else {
+      regular.set(entry.path, entry);
+      const tier = captureTier(entry.path, options);
+      if (tier === 3) uncaptured.push({ kind: "file", path: entry.path, reason: "not-selected", size: entry.size });
+      else candidates.push({ ...entry, tier });
+    }
   }
   const links: Record<string, string> = Object.create(null);
-  const linkTexts = readBlobs(repository, symlinks);
-  const followed: TreeEntry[] = [];
-  for (const entry of symlinks) {
-    const target = path.posix.join(path.posix.dirname(entry.path), linkTexts.get(entry.path) ?? "");
-    if (target === ".." || target.startsWith("../") || path.posix.isAbsolute(linkTexts.get(entry.path) ?? "") || !regular.has(target)) {
+  const linkTexts = readBlobs(repository, symlinks.map(({ entry }) => entry));
+  for (const { entry, tier } of symlinks) {
+    const linkTarget = linkTexts.get(entry.path) ?? "";
+    const target = path.posix.join(path.posix.dirname(entry.path), linkTarget);
+    if (target === ".." || target.startsWith("../") || path.posix.isAbsolute(linkTarget) || !regular.has(target)) {
       if (options.strict) throw new Error(`Snapshot limit (symlink-not-followed): ${entry.path}`);
       uncaptured.push({ kind: "symlink", path: entry.path, reason: "symlink-not-followed" });
     } else {
       links[entry.path] = target;
-      followed.push({ ...regular.get(target)!, path: entry.path });
+      candidates.push({ ...regular.get(target)!, path: entry.path, tier });
     }
   }
-  const candidates = [...regular.values(), ...followed].sort((left, right) => left.path.localeCompare(right.path));
-  const plan = planCapture(candidates.map(({ path: entry, size }) => ({ path: entry, size })), options);
+  candidates.sort((left, right) => left.path.localeCompare(right.path));
+  const plan = planCapture(candidates.map(({ path: entry, size, tier }) => ({ path: entry, size, tier })), options);
   for (const entry of plan.skipped) uncaptured.push(entry);
   const selected = candidates.filter(({ path: entry }) => plan.read.has(entry));
   const files: Record<string, string> = Object.create(null);

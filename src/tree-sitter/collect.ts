@@ -2,6 +2,7 @@
 import type { Node, QueryCapture } from "web-tree-sitter";
 
 import type { Location } from "../engine/schema";
+import { pythonExports } from "./python/exports";
 
 import type {
   TreeSitterDefinitionFact, TreeSitterFact, TreeSitterFileFacts, TreeSitterLanguageRuntime,
@@ -67,42 +68,56 @@ const resolveDefinition = (
   parent: TreeSitterDefinitionFact | undefined,
   file: string,
   containerSeparator: "." | "::",
+  packagePrefix?: string,
+  pythonExport?: (name: string) => boolean,
 ): TreeSitterDefinitionFact => {
   const location = locationOf(file, raw.defNode);
+  const isGo = packagePrefix !== undefined;
+  const topLevelName = (name: string): string => packagePrefix === undefined ? name : `${packagePrefix}.${name}`;
+  const withExported = (fact: TreeSitterDefinitionFact): TreeSitterDefinitionFact => {
+    let exported: boolean | undefined;
+    if (isGo) {
+      exported = /^\p{Lu}/u.test(raw.name) &&
+        (parent === undefined || CONTAINER_KINDS.has(parent.subkind) || parent.subkind === "field");
+    } else if (pythonExport !== undefined) {
+      exported = parent === undefined && pythonExport(raw.name);
+    }
+    return exported === undefined ? fact : { ...fact, exported };
+  };
   if (raw.ownerName !== undefined) {
     const owner = cleanOwner(raw.ownerName);
     const subkind = raw.rawKind === "function" ? "method" : raw.rawKind;
-    return {
+    return withExported({
       entityKind: "member", kind: "definition", location, name: raw.name,
-      ownerName: owner, qualifiedName: `${owner}.${raw.name}`, subkind,
-    };
+      ownerName: owner, qualifiedName: `${topLevelName(owner)}.${raw.name}`, subkind,
+    });
   }
   if (parent === undefined) {
-    return {
+    return withExported({
       entityKind: MEMBER_ONLY_KINDS.has(raw.rawKind) ? "member" : "declaration",
-      kind: "definition", location, name: raw.name, qualifiedName: raw.name, subkind: raw.rawKind,
-    };
+      kind: "definition", location, name: raw.name, qualifiedName: topLevelName(raw.name), subkind: raw.rawKind,
+    });
   }
   const parentIsContainer = CONTAINER_KINDS.has(parent.subkind);
   const childIsContainer = CONTAINER_KINDS.has(raw.rawKind);
   if (parentIsContainer) {
     if (childIsContainer || raw.rawKind === "constant" || raw.rawKind === "variable") {
-      return {
+      return withExported({
         entityKind: "declaration", kind: "definition", location, name: raw.name,
         parent: toParentRef(parent), qualifiedName: `${parent.qualifiedName}${containerSeparator}${raw.name}`,
         subkind: raw.rawKind,
-      };
+      });
     }
-    return {
+    return withExported({
       entityKind: "member", kind: "definition", location, name: raw.name,
       parent: toParentRef(parent), qualifiedName: `${parent.qualifiedName}.${raw.name}`,
       subkind: raw.rawKind === "function" ? "method" : raw.rawKind,
-    };
+    });
   }
-  return {
+  return withExported({
     entityKind: MEMBER_ONLY_KINDS.has(raw.rawKind) ? "member" : "declaration", kind: "definition", location, name: raw.name,
     parent: toParentRef(parent), qualifiedName: `${parent.qualifiedName}.${raw.name}`, subkind: raw.rawKind,
-  };
+  });
 };
 
 export const collectTreeSitterFile = (
@@ -116,6 +131,13 @@ export const collectTreeSitterFile = (
     return { error: `${row.language.displayName} tree-sitter parser returned no syntax tree`, facts: [], file };
   }
   try {
+    const isGo = row.language.id === "go";
+    const isPython = row.language.id === "python";
+    const packageClause = isGo ? tree.rootNode.namedChildren.find(({ type }) => type === "package_clause") : undefined;
+    const packageName = packageClause?.childForFieldName("name")?.text ?? packageClause?.namedChildren[0]?.text;
+    const directory = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+    const packagePrefix = isGo ? (directory || packageName) : undefined;
+    const pythonExport = isPython ? pythonExports(tree.rootNode) : undefined;
     const rawDefs = new Map<string, RawDefinition>();
     const rawSites = new Map<string, RawSite>();
     const recordSite = (candidate: RawSite): void => {
@@ -129,6 +151,11 @@ export const collectTreeSitterFile = (
       const defCapture = captures.find(({ name }) => name.startsWith("definition."));
       const nameCapture = findCapture(captures, "name");
       if (defCapture !== undefined && nameCapture !== undefined) {
+        if (isGo && defCapture.name === "definition.variable" && defCapture.node.type === "var_spec") {
+          let parent = defCapture.node.parent;
+          while (parent !== null && (parent.type === "var_declaration" || parent.type === "var_spec_list")) parent = parent.parent;
+          if (parent?.type !== "source_file") continue;
+        }
         const key = spanKey(nameCapture.node);
         const existing = rawDefs.get(key);
         if (existing === undefined || patternIndex < existing.patternIndex) {
@@ -206,7 +233,8 @@ export const collectTreeSitterFile = (
       if (raw.rawKind === "field" && raw.ownerName === undefined && !validFieldParent) {
         continue;
       }
-      const resolved = resolveDefinition(raw, parentFact, file, row.containerSeparator);
+      const resolved = resolveDefinition(raw, parentFact, file, row.containerSeparator, packagePrefix,
+        pythonExport);
       defFacts.push(resolved);
       const key = nodeKey(raw.defNode);
       if (!resolvedByNode.has(key)) resolvedByNode.set(key, resolved);
@@ -230,6 +258,7 @@ export const collectTreeSitterFile = (
     const facts: TreeSitterFact[] = [...defFacts, ...siteFacts];
     return {
       facts, file,
+      ...(isGo && packageName !== undefined ? { packageName } : {}),
       ...(row.resolver === undefined ? {} : { resolverData: row.resolver.extract(tree.rootNode, file, source) }),
       ...(tree.rootNode.hasError ? { error: `${row.language.displayName} tree-sitter parser recovered from syntax errors` } : {}),
     };

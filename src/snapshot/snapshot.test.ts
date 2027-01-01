@@ -211,7 +211,7 @@ describe("analysis reads only the snapshot", () => {
     collectArchitectureFacts(snapshot, config);
     const model = withoutDisk(() => collectArchitectureFacts(snapshot, config));
     expect(model.moduleEdges.toArray().map(({ target }) => target)).toEqual(["src/present.ts"]);
-    expect(model.facts.read(sourceTreeFactsKey)[0].unresolvedImports).toEqual([{ filePath: "src/main.ts", kind: "import", line: 1, specifier: "./late" }]);
+    expect(model.facts.read(sourceTreeFactsKey)[0].unresolvedImports).toEqual([{ filePath: "src/main.ts", kind: "import", line: 1, specifier: "./late", typeOnly: false }]);
   });
 
   it("resolves a normal import, records an unresolved one and never reads an ambient file outside the snapshot", () => {

@@ -66,6 +66,14 @@ export const findOutOfRootHint: FindOutOfRootHint = (headName, files, roots, pat
   });
 };
 
+const scriptFolderFor = (file: string, pathIndex: PyPathIndex): string | undefined => {
+  const segments = file.split("/").slice(0, -1);
+  for (let length = segments.length; length >= 0; length -= 1) {
+    if (pathIndex.files.has(join(segments.slice(0, length).join("/"), "__init__.py"))) return undefined;
+  }
+  return segments.join("/");
+};
+
 export const resolvePythonModulePath = (
   dots: number,
   modulePath: string,
@@ -85,9 +93,13 @@ export const resolvePythonModulePath = (
     return target ?? { kind: "unresolved", detail: `relative import '${modulePath}' from '${fromFile}' was not found` };
   }
 
-  const matches = roots.flatMap((root) => {
+  const scriptFolder = scriptFolderFor(fromFile, pathIndex);
+  const absoluteRoots = [...new Set([...roots, ...(scriptFolder === undefined ? [] : [scriptFolder])])];
+  const matches = absoluteRoots.flatMap((root) => {
     const target = targetUnderRoot(root, moduleSegments, pathIndex);
-    return target === undefined ? [] : [target];
+    if (target === undefined) return [];
+    return [root === scriptFolder && (target.kind === "module" || target.kind === "namespace")
+      ? { ...target, rootKind: "script-folder" as const } : target];
   });
   if (matches.length === 1) return matches[0]!;
   if (matches.length > 1) {
@@ -98,9 +110,9 @@ export const resolvePythonModulePath = (
   }
 
   const head = moduleSegments[0] ?? modulePath;
-  const hint = findOutOfRootHint(head, files, roots, pathIndex);
+  const hint = findOutOfRootHint(head, files, absoluteRoots, pathIndex);
   if (hint !== undefined) {
-    const rootNames = roots.map((root) => root || ".").join(", ");
+    const rootNames = absoluteRoots.map((root) => root || ".").join(", ");
     return { kind: "unresolved", detail: `module '${head}' exists at '${hint}' outside roots [${rootNames}]` };
   }
   return { kind: "external", specifier: modulePath };

@@ -1,7 +1,7 @@
 /** Purpose: Select JSX elements by configured syntax and resolved package origins. */
-import { Node as MorphNode } from "ts-morph";
-import { type PackageExportSelector, type SymbolIdentity } from "./symbols";
+import * as ast from "typescript7/ast";
 import { type FactQuery } from "./index";
+import { type PackageExportSelector, type SymbolIdentity } from "./ts7-symbols";
 interface JsxQueryConfig {
     readonly attributes?: readonly string[];
     readonly id: string;
@@ -21,7 +21,7 @@ interface JsxElementFact {
     readonly tag: string;
     readonly target: readonly SymbolIdentity[];
 }
-declare const jsxIntrinsicName: (tag: MorphNode) => string | undefined;
+declare const jsxIntrinsicName: (tag: ast.Node) => string | undefined;
 declare const createJsxQuery: (config: JsxQueryConfig) => FactQuery<JsxElementFact>;
 export { createJsxQuery, jsxIntrinsicName };
 export type { JsxAttributeFact, JsxElementFact, JsxQueryConfig };

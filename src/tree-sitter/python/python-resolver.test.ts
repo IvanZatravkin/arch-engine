@@ -141,6 +141,50 @@ describe("Python scope resolver through the tree-sitter provider", () => {
       .some(({ kind }) => kind === "not-collected")).toBe(false);
   });
 
+  it("uses non-package script folders for imports, aliases, re-exports, and submodules", () => {
+    const engine = openPython({
+      "tools/main.py": ["import sibling as first", "import sibling as second", "from bridge import run", "from package import child"].join("\n"),
+      "tools/sibling.py": "def helper(): pass\n",
+      "tools/bridge.py": "from sibling import helper as run\n",
+      "tools/package/__init__.py": "",
+      "tools/package/child.py": "",
+    });
+    const imports = engine.query().files("tools/main.py").imports().all();
+    expect(imports.items.map(({ location }) => location.file).sort()).toEqual([
+      "tools/bridge.py", "tools/package/child.py", "tools/sibling.py",
+    ]);
+    expect(engine.query().files("tools/main.py").sites({ kind: "import" }).targets({ kind: "imports" }).all()
+      .items.map(({ location }) => location.file).sort()).toEqual([
+      "tools/bridge.py", "tools/package/child.py", "tools/sibling.py",
+    ]);
+    expect(engine.query().files("tools/main.py").reachable().all().items.map(({ location }) => location.file).sort()).toEqual([
+      "tools/bridge.py", "tools/package/child.py", "tools/sibling.py",
+    ]);
+    expect(engine.query().files("tools/sibling.py").importedBy().all().items.map(({ location }) => location.file).sort())
+      .toEqual(["tools/bridge.py", "tools/main.py"]);
+    const relations = engine.graph.relations(["imports"]).filter(({ location }) => location.file.startsWith("tools/"));
+    expect(relations.every(({ attrs }) => attrs?.rootKind === "script-folder")).toBe(true);
+  });
+
+  it("keeps package-local absolute imports unresolved and exposes them to forward and reverse queries", () => {
+    const engine = openPython({
+      "pkg/__init__.py": "",
+      "pkg/main.py": "import helper\n",
+      "pkg/helper.py": "",
+      "pkg/sub/main.py": "import nested_helper\n",
+      "pkg/sub/nested_helper.py": "",
+    });
+    const forward = engine.query().files("pkg/main.py").imports().all();
+    const reverse = engine.query().files("pkg/helper.py").importedBy().all();
+    const nested = engine.query().files("pkg/sub/main.py").imports().all();
+    expect([forward.items, reverse.items, nested.items]).toEqual([[], [], []]);
+    expect([forward.limits, reverse.limits, nested.limits]).toEqual([
+      expect.arrayContaining([expect.objectContaining({ kind: "unresolved-import", provider: "python" })]),
+      expect.arrayContaining([expect.objectContaining({ kind: "unresolved-import", provider: "python" })]),
+      expect.arrayContaining([expect.objectContaining({ kind: "unresolved-import", provider: "python" })]),
+    ]);
+  });
+
   it("leaves Go and Ruby import and call relations uncollected", () => {
     const engine = openEngine(snapshotFromFiles({
       "main.go": "package main\nfunc run() {}\n",

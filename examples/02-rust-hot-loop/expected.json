@@ -1,6 +1,6 @@
 {
   "hotLoop": {
-    "flag": "ok",
+    "flag": "new-findings",
     "failures": [
       "rust-hot-loop-create-pipeline: 1 new finding(s)"
     ],

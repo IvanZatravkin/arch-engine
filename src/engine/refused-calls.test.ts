@@ -7,7 +7,7 @@ import { runGate } from "../gate";
 import { snapshotFromFiles } from "../snapshot";
 
 import {
-  createTreeSitterProvider, getTreeSitterTable, grammarWasmPath, loadTreeSitterLanguage, openEngine, rust,
+  createTreeSitterProvider, getTreeSitterTable, grammarWasmPath, loadTreeSitterLanguage, openEngine, rust, typescript,
   type Engine, type EngineProvider,
 } from "./index";
 import { loadParser } from "./navigation.fixture";
@@ -78,6 +78,42 @@ describe("refused Python calls keep query results incomplete", () => {
     const result = engine.query().declarations({ name: "create_pipeline" }).sources({ kind: "calls" }).expect(0);
     expect([result.count, result.ok, result.limits.map(({ kind }) => kind)]).toEqual([0, false, ["unresolved-call"]]);
   });
+
+  it("scopes named refusals to the queried callee while leaving dynamic refusals blocking", () => {
+    const engine = pythonEngine({
+      "app.py": [
+        "def score(): pass", "def caller(): score()", "def unrelated(): missing()",
+        "def dynamic(fn): fn()", "def dispatch(self): self.score()",
+      ].join("\n"),
+    });
+    const reverse = engine.query().declarations({ name: "score" }).sources({ kind: "calls" }).expect(1);
+    const target = engine.query().files("app.py").sites({ kind: "call", target: { name: "score" } }).all();
+    const named = engine.graph.relations(["calls"]).find(({ attrs }) => attrs?.reason === "unresolved" && attrs.calleeName === "missing");
+    const dispatch = engine.graph.relations(["calls"]).find(({ attrs }) => attrs?.reason === "dispatch");
+    const dynamic = engine.graph.relations(["calls"]).find(({ attrs }) => attrs?.reason === "dynamic");
+    expect([reverse.count, reverse.ok]).toEqual([1, false]);
+    expect(reverse.limits[0]?.detail).toContain("dispatch 1, dynamic 1");
+    expect(reverse.limits[0]?.detail).not.toContain("missing()");
+    expect(target.limits[0]?.detail).toContain("dispatch 1, dynamic 1");
+    expect(named?.attrs?.calleeName).toBe("missing");
+    expect(dispatch?.attrs?.calleeName).toBe("score");
+    expect(dynamic?.attrs?.calleeName).toBeUndefined();
+  });
+
+  it("keeps ambiguous imported aliases blocking reverse caller queries", () => {
+    const engine = pythonEngine({
+      "library.py": "def create_pipeline(): pass\n",
+      "other.py": "def other(): pass\n",
+      "app.py": [
+        "from library import create_pipeline as build", "from other import other as build", "build()",
+      ].join("\n"),
+    });
+    const declarations = engine.query().declarations({ name: "create_pipeline" }).all();
+    const callers = engine.query().declarations({ name: "create_pipeline" }).sources({ kind: "calls" }).expect(0);
+    expect(declarations.items.map(({ name }) => name)).toEqual(["create_pipeline"]);
+    expect([callers.count, callers.ok]).toEqual([0, false]);
+    expect(callers.limits[0]?.detail).toContain("ambiguous 1");
+  });
 });
 
 describe("Rust dispatch names only prove method-syntax targets", () => {
@@ -103,5 +139,29 @@ describe("Rust dispatch names only prove method-syntax targets", () => {
     const callers = engine.query().files("src/lib.rs").declarations({ name: "create_pipeline" }).sources({ kind: "calls" }).expect(1);
     expect([byTarget.count, byTarget.ok, byTarget.limits]).toEqual([1, true, []]);
     expect([callers.count, callers.ok, callers.limits]).toEqual([1, true, []]);
+  });
+});
+
+describe("exported declaration filters", () => {
+  it("filters Python exports alongside TypeScript and Rust", () => {
+    const mixed = openEngine(snapshotFromFiles({
+      "tsconfig.json": "{}", "visible.ts": "export function visible() {}\nfunction hidden() {}\n",
+      "app.py": "def visible(): pass\ndef _hidden(): pass\n",
+    }), { cache: false, providers: [pythonProvider, typescript({ tsconfig: "tsconfig.json" })] });
+    for (const exported of [true, false]) {
+      const result = mixed.query().declarations({ exported }).all();
+      expect(result.limits.some(({ provider }) => provider === "python")).toBe(false);
+      expect(result.limits.some(({ provider }) => provider === "typescript")).toBe(false);
+      expect(result.items.filter(({ provider }) => provider === "typescript").map(({ name }) => name))
+        .toEqual([exported ? "visible" : "hidden"]);
+      expect(result.items.filter(({ provider }) => provider === "python").map(({ name }) => name))
+        .toEqual([exported ? "visible" : "_hidden"]);
+    }
+    const rust = rustEngine("pub fn visible() {}\nfn hidden() {}\n");
+    for (const exported of [true, false]) {
+      const result = rust.query().declarations({ exported }).all();
+      expect(result.items.map(({ name }) => name)).toEqual([exported ? "visible" : "hidden"]);
+      expect(result.limits.some(({ kind, provider }) => kind === "not-collected" && provider === "rust")).toBe(false);
+    }
   });
 });

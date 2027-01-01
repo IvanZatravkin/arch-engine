@@ -1,180 +1,108 @@
-/** Purpose: Read declaration-to-declaration relations from selected TypeScript syntax. */
-import path from "node:path";
+/** Purpose: Read ordinary relation and literal facts from the same ordered native occurrences. */
+import * as ast from "typescript7/ast";
+import type { Node, SourceFile } from "typescript7/ast";
 
-import { Node, SyntaxKind, ts, type SourceFile } from "ts-morph";
+import type { SymbolDeclarationRef, SymbolRelationFact } from "./source-tree-facts";
+import { externalPaths } from "./symbol-observations";
+import { collectIndex } from "./ts7-evidence/declarations";
+import { dynamicCalls, originFor } from "./ts7-evidence/origins";
+import { querySites } from "./ts7-evidence/semantics";
+import { planSites, type Site } from "./ts7-evidence/sites";
+import { declarationKind, declarationName, locationOf, memberName, qualifiedNameOf } from "./ts7-ordinary-ast";
+import type { QuerySession } from "./ts7-session";
+import { callLiteralsOf } from "./ts7-session-expressions";
+import { isChecked, selectedSource } from "./ts7-session-syntax";
 
-import { projectResolutionHost } from "./source-resolution";
-import { declarationKind, declarationName, locationOf, memberName, qualifiedNameOf } from "./source-module-ast";
-import { projectPath, resolvedSymbol } from "./symbols";
+type Resolved = { readonly target: SymbolDeclarationRef; readonly external?: true };
 
-import type { SymbolDeclarationRef, SymbolRelationFact, SymbolRelationKind } from "./index";
-
-const localBindingName = (node: Node): string | undefined =>
-  Node.isPropertyAssignment(node) || Node.isParameterDeclaration(node) ||
-  Node.isBindingElement(node) || Node.isTypeParameterDeclaration(node) ? node.getName() : undefined;
-
-const isIntrinsicJsxTag = (node: Node): boolean => Node.isIdentifier(node) && /^[a-z]/u.test(node.getText());
-
-export const operandOf = (node: Node): Node => {
-  if (Node.isParenthesizedExpression(node) || Node.isAsExpression(node) ||
-    Node.isTypeAssertion(node) || Node.isNonNullExpression(node) || Node.isSatisfiesExpression(node)) {
-    return operandOf(node.getExpression());
-  }
-  return node;
-};
-
-export const literalKey = (node: Node) => {
-  if (!Node.isElementAccessExpression(node)) return undefined;
-  const argument = node.getArgumentExpression();
-  return Node.isStringLiteral(argument) || Node.isNumericLiteral(argument) ? argument : undefined;
-};
-
-export const isReference = (node: Node): boolean => {
-  if (Node.isPropertyAccessExpression(node) || Node.isQualifiedName(node) ||
-    Node.isShorthandPropertyAssignment(node)) return true;
-  if (Node.isElementAccessExpression(node)) return literalKey(node) !== undefined;
-  if (!Node.isIdentifier(node)) return false;
-
-  const { compilerNode: identifier } = node;
-  const parent = identifier.parent;
-  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isImportClause(parent) ||
-    ts.isNamespaceImport(parent) || ts.isNamespaceExport(parent) || ts.isImportEqualsDeclaration(parent) ||
-    ts.isJsxAttribute(parent) || ts.isJsxNamespacedName(parent) || ts.isMetaProperty(parent) ||
-    ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) return false;
-  if (ts.isQualifiedName(parent) && parent.right === identifier) return false;
-  if (ts.isBindingElement(parent) && parent.propertyName === identifier) return false;
-  return !("name" in parent && parent.name === identifier);
-};
-
-/** The canonical ownership walk shared by legacy relations and rich review observations. */
-export const walkSymbolNodes = <T>(
-  file: SourceFile,
-  initialOwner: T,
-  ownerFor: (node: Node) => T | undefined,
-  visit: (node: Node, owner: T) => void,
-): void => {
-  const walk = (node: Node, enclosing: T): void => {
-    if (Node.isJsxClosingElement(node)) return;
-    const owner = ownerFor(node) ?? enclosing;
-    visit(node, owner);
-    node.forEachChild((child) => walk(child, owner));
-  };
-  walk(file, ownerFor(file) ?? initialOwner);
-};
-
-const externalPathOf = (declaration: Node, relative: string, program: ts.Program): string | null | undefined => {
-  const file = declaration.getSourceFile();
-  const absolute = file.getFilePath();
-  const parts = absolute.replaceAll("\\", "/").split("/");
-  const installedAt = parts.lastIndexOf("node_modules");
-  if (installedAt >= 0) return parts.slice(installedAt + 1).join("/");
-  if (program.isSourceFileDefaultLibrary(file.compilerNode)) return `typescript/lib/${path.basename(absolute)}`;
-
-  const externalLibrary = program.isSourceFileFromExternalLibrary(file.compilerNode);
-  if (externalLibrary) {
-    const host = projectResolutionHost(declaration.getProject());
-    const manifest = ts.findConfigFile(path.dirname(absolute), (candidate) => host.fileExists(candidate), "package.json");
-    if (manifest !== undefined) {
-      const name: unknown = ts.readConfigFile(manifest, (candidate) => host.readFile?.(candidate)).config?.name;
-      if (typeof name === "string" && name.length > 0) {
-        return `${name}/${projectPath(file, path.dirname(manifest))}`;
-      }
-    }
-  }
-  const ambient = declaration.getFirstAncestor((ancestor) =>
-    Node.isModuleDeclaration(ancestor) && Node.isStringLiteral(ancestor.getNameNode()));
-  if (Node.isModuleDeclaration(ambient)) {
-    const moduleName = ambient.getNameNode().asKindOrThrow(SyntaxKind.StringLiteral).getLiteralValue();
-    if (!moduleName.startsWith(".") && !path.isAbsolute(moduleName)) {
-      const declarationPath = relative.startsWith("../") || path.isAbsolute(relative) ? path.basename(absolute) : relative;
-      return `${moduleName}/${declarationPath}`;
-    }
-  }
-  return externalLibrary ? null : undefined;
-};
-
-export const collectSymbolRelations = (
-  sourceFiles: Iterable<SourceFile>,
-  rootDirectory: string,
-  owners: ReadonlyMap<Node, SymbolDeclarationRef>,
-  ends = false,
-): SymbolRelationFact[] => {
-  const relations: SymbolRelationFact[] = [];
-  type ResolvedTarget = { readonly target: SymbolDeclarationRef; readonly external?: true };
-  const refs = new Map<Node, ResolvedTarget | undefined>();
-  const refOf = (node: Node, program: ts.Program): ResolvedTarget | undefined => {
+function references(session: QuerySession, ends: boolean) {
+  const externalPath = externalPaths(session);
+  const refs = new Map<Node, Resolved | undefined>();
+  return (node: Node): Resolved | undefined => {
     if (refs.has(node)) return refs.get(node);
     const member = memberName(node);
-    const name = member ?? declarationName(node) ?? localBindingName(node);
+    const local = ast.isPropertyAssignment(node) || ast.isParameterDeclaration(node) ||
+      ast.isBindingElement(node) || ast.isTypeParameterDeclaration(node) ? node.name?.getText() : undefined;
+    const name = member ?? declarationName(node) ?? local;
     if (name === undefined) return undefined;
     const kind = member === undefined ? declarationKind(node) : "member";
     const qualifiedName = qualifiedNameOf(node, name);
-    const filePath = projectPath(node.getSourceFile(), rootDirectory);
-    const externalPath = externalPathOf(node, filePath, program);
-    const target = {
-      filePath: externalPath ?? filePath,
+    const file = session.positionOf(node).file;
+    const external = externalPath(node, file);
+    if (external === null) return undefined;
+    const target: SymbolDeclarationRef = {
+      filePath: external ?? file, name, ...locationOf(node, ends),
       ...(kind === undefined ? {} : { kind }),
-      name,
       ...(qualifiedName === undefined ? {} : { qualifiedName }),
-      ...locationOf(node, ends),
     };
-    const resolved: ResolvedTarget | undefined = externalPath === null ? undefined
-      : externalPath === undefined ? { target } : { target, external: true };
-    refs.set(node, resolved);
-    return resolved;
+    const result: Resolved = external ? { target, external: true } : { target };
+    refs.set(node, result);
+    return result;
   };
+}
 
-  for (const file of sourceFiles) {
-    const { compilerObject: program } = file.getProject().getProgram();
-    const programOwnsFile = program.getSourceFile(file.getFilePath()) === file.compilerNode;
-    const checker = file.getProject().getTypeChecker();
-    const filePath = projectPath(file, rootDirectory);
-    const callees = new Set<Node>();
+function syntaxSites(session: QuerySession, file: SourceFile) {
+  const path = session.relative(file.fileName);
+  if (!path || selectedSource(session, path) !== file) throw new Error("Syntax belongs to a different query session.");
+  const nodes: Node[] = [];
+  const visit = (node: Node) => {
+    nodes.push(node);
+    node.forEachChild(visit);
+  };
+  visit(file);
+  return planSites(nodes);
+}
 
-    const observe = (ownerRef: SymbolDeclarationRef, site: Node, operand: Node, kind: SymbolRelationKind) => {
-      const evidence = { filePath, ...locationOf(site, ends) };
-      const symbolNode = Node.isElementAccessExpression(operand) ? literalKey(operand) : operand;
-      const symbol = programOwnsFile ? resolvedSymbol(Node.isShorthandPropertyAssignment(operand)
-        ? operand.getValueSymbol() : symbolNode?.getSymbol()) : undefined;
-      const value = symbol?.getValueDeclaration();
-      let target = value === undefined ? undefined : refOf(value, program);
-      if (target === undefined) {
-        for (const declaration of symbol?.getDeclarations() ?? []) {
-          target = refOf(declaration, program);
-          if (target !== undefined) break;
-        }
-      }
-      if (target === undefined && programOwnsFile && (Node.isCallExpression(site) || Node.isNewExpression(site))) {
-        const declaration = checker.getResolvedSignature(site)?.getDeclaration();
-        if (declaration !== undefined) target = refOf(declaration, program);
-      }
-      relations.push({
-        source: ownerRef, kind, evidence,
-        ...(ends ? { operandText: operand.getText() } : {}),
-        ...(target ?? { targetText: operand.getText() }),
-      });
-    };
+export function collectSymbolRelations(
+  session: QuerySession, sources: Iterable<SourceFile>, owners: ReadonlyMap<Node, SymbolDeclarationRef>, ends = false,
+) {
+  const files = [...sources];
+  const index = collectIndex(session, files.filter((file) => isChecked(session, file)).map((file) => session.pathOf(file)!));
+  const checked = planSites(index.nodes).filter((site) => site.legacy);
+  const byFile = new Map<SourceFile, Site[]>(index.sources.map((source) => [source, []]));
+  for (const site of checked) byFile.get(site.node.getSourceFile())!.push(site);
+  const answers = querySites(session, index, checked);
+  const dynamic = dynamicCalls(session, checked);
+  const reference = references(session, ends);
 
-    const fileOwner = owners.get(file);
-    if (fileOwner === undefined) throw new Error(`Missing symbol relation owner for ${filePath}`);
-    walkSymbolNodes(file, fileOwner, (node) => owners.get(node), (node, owner) => {
-      if (Node.isJsxOpeningElement(node) || Node.isJsxSelfClosingElement(node)) {
-        const tag = node.getTagNameNode();
-        if (!isIntrinsicJsxTag(tag)) observe(owner, node, tag, "jsx");
-      }
-      if (Node.isCallExpression(node) || Node.isNewExpression(node)) {
-        const operand = operandOf(node.getExpression());
-        callees.add(operand);
-        if (operand.getKind() !== SyntaxKind.ImportKeyword) {
-          observe(owner, node, operand, Node.isNewExpression(node) ? "construct" : "call");
-        }
-      } else if (!callees.has(node) && isReference(node)) {
-        const { compilerNode } = node;
-        const inType = ts.isPartOfTypeNode(compilerNode) || ts.isTypeQueryNode(compilerNode.parent) ||
-          ts.isImportTypeNode(compilerNode.parent);
-        observe(owner, node, node, inType ? "type-reference" : "reference");
-      }
-    });
+  function resolve(site: Site) {
+    const origin = originFor(site, answers, index, dynamic.get(site));
+    if (!origin.target) return undefined;
+    const symbol = answers.targets.get(site);
+    const value = answers.value(symbol);
+    const fromValue = value && reference(value);
+    if (fromValue) return fromValue;
+    for (const node of answers.declarations(symbol)) {
+      const target = reference(node);
+      if (target) return target;
+    }
+    const signature = origin.selected;
+    if (!signature) return undefined;
+    return reference(site.operand.kind === ast.SyntaxKind.SuperKeyword &&
+      ast.isConstructSignatureDeclaration(signature) && ast.isInterfaceDeclaration(signature.parent)
+      ? signature.parent : signature);
   }
-  return relations;
-};
+
+  const symbolRelations: SymbolRelationFact[] = [];
+  const calls: (ast.CallExpression | ast.NewExpression)[] = [];
+  for (const file of files) {
+    const typed = byFile.get(file);
+    const fileOwner = owners.get(file);
+    if (!fileOwner) throw new Error(`Missing symbol relation owner for ${file.fileName}`);
+    for (const site of typed ?? syntaxSites(session, file)) {
+      const { node, kind } = site;
+      if (!site.legacy || kind === "heritage") continue;
+      if (ast.isCallOrNewExpression(node)) calls.push(node);
+      let scope = node.parent;
+      while (scope && !owners.has(scope)) scope = scope.parent;
+      const operand = site.operand.getText();
+      const target = typed && resolve(site);
+      symbolRelations.push({
+        source: owners.get(scope) ?? fileOwner, kind, evidence: { filePath: fileOwner.filePath, ...locationOf(node, ends) },
+        ...(ends ? { operandText: operand } : {}),
+        ...(target ?? { targetText: operand }),
+      });
+    }
+  }
+  return { symbolRelations, callLiterals: callLiteralsOf(session, calls, owners, ends, (node) => locationOf(node, ends)) };
+}

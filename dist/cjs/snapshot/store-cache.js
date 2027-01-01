@@ -3,11 +3,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.storeCacheFileName = exports.diskStoreCache = exports.isJsonValue = exports.assertCacheDirectoryOutsideRoots = void 0;
+exports.storeCacheFileName = exports.diskStoreCache = exports.isJsonValue = exports.assertCacheDirectoryOutsideRoots = exports.STORE_CACHE_VERSION = void 0;
 /** Purpose: Persist engine store payloads under a caller-given directory outside the analysed repository. */
 const node_fs_1 = __importDefault(require("node:fs"));
 const node_path_1 = __importDefault(require("node:path"));
 const store_cache_codec_1 = require("./store-cache-codec");
+exports.STORE_CACHE_VERSION = 8;
 let tempCounter = 0;
 /** Resolve symlinks along the deepest existing ancestor so non-existent child directories cannot mask an in-repo target. */
 const resolveWithAncestor = (targetPath) => {
@@ -55,8 +56,11 @@ const isJsonValue = (value, seen = new Set()) => {
     if (typeof value !== "object" || seen.has(value))
         return false;
     const proto = Object.getPrototypeOf(value);
-    if (!Array.isArray(value) && proto !== Object.prototype && proto !== null)
-        return false;
+    if (!Array.isArray(value) && proto !== null && proto !== Object.prototype) {
+        const constructor = Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
+        if (Object.getPrototypeOf(proto) !== null || typeof constructor !== "function" || constructor.name !== "Object" || constructor.prototype !== proto)
+            return false;
+    }
     seen.add(value);
     const valid = Array.isArray(value)
         ? value.every((item) => (0, exports.isJsonValue)(item, seen))
@@ -73,7 +77,7 @@ const isLimitScopes = (value, limitCount) => Array.isArray(value) && value.every
     (entry[1].subjects === undefined || isStringArray(entry[1].subjects)) &&
     (entry[1].paths === undefined || isStringArray(entry[1].paths)));
 const isValidPayload = (value, expectedKey) => {
-    if (!isRecord(value) || value.v !== 6 || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs))
+    if (!isRecord(value) || value.v !== exports.STORE_CACHE_VERSION || value.key !== expectedKey || !Array.isArray(value.outputs) || !Array.isArray(value.catalogs))
         return false;
     if (!value.outputs.every((output) => isRecord(output) && typeof output.provider === "string" &&
         Array.isArray(output.entities) && output.entities.every(isRecord) && Array.isArray(output.relations) && output.relations.every(isRecord) &&
@@ -86,7 +90,7 @@ const isValidPayload = (value, expectedKey) => {
     return value.catalogs.every((catalog) => Array.isArray(catalog) && catalog.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && Array.isArray(entry[1]) && entry[1].every((item) => (0, exports.isJsonValue)(item))));
 };
 /**
- * Create a synchronous on-disk `StoreCache` storing `<key>.json.gz` files inside `directory`.
+ * Create a synchronous on-disk `StoreCache` storing `<key>.v8.gz` files inside `directory`.
  * Rejects any directory inside `excludeRoots` so caches are never written into the analysed repository.
  */
 const diskStoreCache = (directory, options) => {
@@ -95,7 +99,7 @@ const diskStoreCache = (directory, options) => {
         get(key) {
             try {
                 const file = node_path_1.default.join(resolvedDir, (0, exports.storeCacheFileName)(key));
-                const parsed = (0, store_cache_codec_1.readJsonFromGzipBuffer)(node_fs_1.default.readFileSync(file));
+                const parsed = (0, store_cache_codec_1.readStoreCacheFromGzipBuffer)(node_fs_1.default.readFileSync(file));
                 return isValidPayload(parsed, key) ? parsed : undefined;
             }
             catch {
@@ -107,7 +111,7 @@ const diskStoreCache = (directory, options) => {
             const target = node_path_1.default.join(resolvedDir, (0, exports.storeCacheFileName)(key));
             const temp = node_path_1.default.join(resolvedDir, `.${key}.${process.pid}.${tempCounter++}.tmp`);
             try {
-                (0, store_cache_codec_1.writeJsonToGzipFile)(temp, payload);
+                (0, store_cache_codec_1.writeStoreCacheToGzipFile)(temp, payload);
                 node_fs_1.default.renameSync(temp, target);
             }
             catch (error) {
@@ -124,5 +128,5 @@ const diskStoreCache = (directory, options) => {
     };
 };
 exports.diskStoreCache = diskStoreCache;
-const storeCacheFileName = (key) => `${key}.json.gz`;
+const storeCacheFileName = (key) => `${key}.v8.gz`;
 exports.storeCacheFileName = storeCacheFileName;

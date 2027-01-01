@@ -92,8 +92,8 @@ export type FindOutOfRootHint = (
 ) => string | undefined;
 
 export type PyModuleTarget =
-  | { readonly kind: "module"; readonly file: string; readonly isPackage: boolean }
-  | { readonly kind: "namespace"; readonly dir: string }
+  | { readonly kind: "module"; readonly file: string; readonly isPackage: boolean; readonly rootKind?: "script-folder" }
+  | { readonly kind: "namespace"; readonly dir: string; readonly rootKind?: "script-folder" }
   | { readonly kind: "external"; readonly specifier: string }
   | { readonly kind: "ambiguous"; readonly detail: string; readonly candidateCount: number }
   | { readonly kind: "unresolved"; readonly detail: string };

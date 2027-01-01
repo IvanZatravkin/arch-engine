@@ -2,7 +2,8 @@
 Test harness for building temporary typed snapshot fixtures and running permission-confined solver subprocesses.
 
 ## What lives here
-- `index.ts`: `withArchitectureFixture` writes a temp directory with `tsconfig.json`, captures it via `captureDirectory` + `installedDependencyTypes()`, loads a `ts-morph` `Project`, and invokes the callback with `QueryContext`.
+- `index.ts`: `withArchitectureFixture` captures a temporary directory via `captureDirectory` + `installedDependencyTypes()` and opens one TypeScript session for a synchronous callback. Pass `compilerOptions` and `supportPaths` before collection.
+- `fixture-directory.ts`: Creates temporary test files and removes the directory after use, including asynchronous CLI tests.
 - `solver-process.ts`: `runSolverProcess` spawns `node --permission` restricted to reading `dist/cjs` and `node_modules`, exposing either an in-memory snapshot reader or `engine.fromJSON` to a solver.
 - `index.test.ts`: Verifies `installedDependencyTypes` resolution in fixture snapshots.
 

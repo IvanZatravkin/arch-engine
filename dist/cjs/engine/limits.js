@@ -1,14 +1,14 @@
 "use strict";
 /** Purpose: Compute provider eligibility and query limits for each evaluation step and the final scope. */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.collectLimits = exports.stepLimits = exports.eligibleFor = void 0;
+exports.collectLimits = exports.stepLimits = exports.eligibleFor = exports.familyProviders = void 0;
 const source_globs_1 = require("../core/source-globs");
 const languages_1 = require("../languages");
 const capture_limits_1 = require("./capture-limits");
 const call_limits_1 = require("./call-limits");
 const steps_1 = require("./steps");
 /** The fact family a step needs, when one provider could lack it. */
-const TARGET_FAMILIES = ["relation:calls", "relation:constructs", "relation:references", "relation:type-references"];
+const TARGET_FAMILIES = ["relation:calls", "relation:constructs", "relation:jsx", "relation:references", "relation:type-references"];
 const RUST_MODULE_ATTRS = new Set([
     "isCrateRoot", "crateRootKind", "allReachableViaCfgTest", "declaresModules", "passThrough", "impureBarrelLine",
 ]);
@@ -28,7 +28,7 @@ const familyOf = (step, input = [], eligible) => {
     switch (step[0]) {
         case "files": return [(0, capture_limits_1.filesStepFilter)(step).crate !== undefined ? "crates" : "module"];
         case "packages": return [step[1]?.kind === undefined ? "package" : `package:${step[1].kind}`];
-        case "declarations": return ["declaration"];
+        case "declarations": return ["declaration", ...(step[1]?.exported === undefined ? [] : ["declaration:exported"])];
         case "extensions": return step[1]?.kind === "git-history-by-file" || step[1]?.kind === "cpu-profile-by-function"
             ? [step[1].kind] : [step[1]?.kind === undefined ? "extension" : `extension:${step[1].kind}`];
         case "members": return ["member"];
@@ -130,13 +130,14 @@ const familyProviders = (step) => {
     }
     return owners.size > 0 ? [...owners] : undefined;
 };
+exports.familyProviders = familyProviders;
 /**
  * The providers whose facts a step can depend on: those of the set it works on; at the start, every provider, except
  * that a `files` glob only concerns providers with a source file it matches, so a failed Rust provider does not
  * disturb a query scoped to TypeScript paths.
  */
 const eligibleFor = (store, step, input, previous) => {
-    const owners = familyProviders(step);
+    const owners = (0, exports.familyProviders)(step);
     const eligibleOwner = (provider) => owners?.includes(provider) === true || (provider !== "git-history" && provider !== "cpu-profile");
     if (input !== undefined && input.length > 0) {
         const providers = new Set(input.map(({ provider }) => provider).filter(eligibleOwner));
@@ -175,24 +176,27 @@ const uncollected = (store, step, index, eligible, input) => eligible.flatMap((p
     const families = familyOf(step, input, step[0] === "where" ? [provider] : eligible);
     return families.filter((family) => (family !== "git-history-by-file" || provider === "git-history") &&
         (family !== "cpu-profile-by-function" || provider === "cpu-profile") &&
-        !hasFamily(store.collected.get(provider) ?? new Set(), family)).map((family) => ({
+        !hasFamily(store.collected.get(provider) ?? new Set(), family, provider)).map((family) => ({
         detail: `${provider} collects no ${family} facts (step ${index + 1}, ${(0, steps_1.labelOf)(step)}), so an empty answer would not mean none exist`,
         kind: "not-collected", provider,
     }));
 });
 const matchesFamily = (families, family) => families.some((item) => item === family || (item !== "wgsl:canonical" && family !== "wgsl:canonical" &&
     (item.startsWith(`${family}:`) || family.startsWith(`${item}:`))));
-const hasFamily = (collected, family) => collected.has(family);
+const hasFamily = (collected, family, provider) => family === "declaration:exported" ? ["typescript", "rust", "go", "python"].includes(provider) : collected.has(family);
 const extensionLimits = (store, step, eligible, input, output, selection) => {
     const families = familyOf(step, input, eligible);
     if (families.length === 0)
         return [];
     const reverse = step[0] === "importedBy" || step[0] === "sources";
+    const typeOnly = step[0] === "imports" || step[0] === "importedBy" || step[0] === "reachable" ? step[1]?.typeOnly : undefined;
     return store.limits.filter((limit) => {
         const scope = store.scopeOf(limit);
         if (scope === undefined || !families.some((family) => scope.families.some((candidate) => matchesFamily([candidate], family))))
             return false;
         if (limit.provider !== undefined && !eligible.includes(limit.provider))
+            return false;
+        if (limit.relation === "imports" && typeOnly !== undefined && limit.typeOnly !== undefined && limit.typeOnly !== typeOnly)
             return false;
         if (limit.relation === "imports" && scope.subjects !== undefined) {
             const sites = scope.subjects;
@@ -200,6 +204,8 @@ const extensionLimits = (store, step, eligible, input, output, selection) => {
         }
         if (!selection.scoped)
             return true;
+        if (step[0] === "members" && limit.provider === "go" && scope.subjects !== undefined)
+            return input.some(({ id }) => scope.subjects?.includes(id));
         if (scope.subjects !== undefined || scope.paths !== undefined) {
             return (scope.subjects?.some((id) => selection.entityIds.has(id)) ?? false) ||
                 (scope.paths?.some((file) => selection.paths.has(file)) ?? false);
@@ -233,7 +239,7 @@ const boundaryLimits = (store, step, input, output) => {
     return store.limits.filter(({ kind, location, targetFile, typeOnly: edgeType, relation }) => kind === "uncaptured" && location !== undefined && targetFile !== undefined &&
         (name === "targets" ? relation === "symbols" && sites.has(`${location.file}:${location.line}:${location.column ?? 1}`)
             : relation !== "symbols" && consumerFiles.has(location.file)) &&
-        (typeOnly === undefined || typeOnly === edgeType));
+        (typeOnly === undefined || edgeType === undefined || typeOnly === edgeType));
 };
 /** Limits produced while evaluating one query step. */
 const stepLimits = (store, step, index, eligible, input, output, selection) => {

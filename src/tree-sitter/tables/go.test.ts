@@ -76,29 +76,32 @@ describe("Go tree-sitter table", () => {
       ].join("\n"),
     });
 
-    expect(engine.query().files("client.go").declarations({ qualifiedName: "MaxRetries" }).one().subkind).toBe("constant");
-    expect(engine.query().files("client.go").declarations({ qualifiedName: "defaultPort" }).one().subkind).toBe("variable");
-    expect(engine.query().files("client.go").declarations({ qualifiedName: "Alias" }).one().subkind).toBe("type");
-    expect(engine.query().files("client.go").declarations({ qualifiedName: "helper" }).one().subkind).toBe("function");
+    expect(engine.query().files("client.go").declarations({ qualifiedName: "net.MaxRetries" }).one().subkind).toBe("constant");
+    expect(engine.query().files("client.go").declarations({ qualifiedName: "net.defaultPort" }).one().subkind).toBe("variable");
+    expect(engine.query().files("client.go").declarations({ qualifiedName: "net.Alias" }).one().subkind).toBe("type");
+    expect(engine.query().files("client.go").declarations({ qualifiedName: "net.helper" }).one().subkind).toBe("function");
+    expect(engine.query().files("client.go").declarations({ exported: true }).all().items.map(({ name }) => name)).toEqual([
+      "MaxRetries", "Embedded", "Alias", "Reader", "Box",
+    ]);
 
-    const reader = engine.query().files("client.go").declarations({ qualifiedName: "Reader" }).one();
+    const reader = engine.query().files("client.go").declarations({ qualifiedName: "net.Reader" }).one();
     expect(reader.subkind).toBe("interface");
-    const readerRead = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "Reader.Read" } }).one();
+    const readerRead = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "net.Reader.Read" } }).one();
     expect(readerRead.subkind).toBe("method");
 
-    const boxGet = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "Box.Get" } }).one();
-    const boxPeek = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "Box.Peek" } }).one();
+    const boxGet = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "net.Box.Get" } }).one();
+    const boxPeek = engine.query().files("client.go").members().where({ attrs: { qualifiedName: "net.Box.Peek" } }).one();
     expect([boxGet.subkind, boxPeek.subkind]).toEqual(["method", "method"]);
-    expect(engine.query().files("client.go").members().where({ attrs: { qualifiedName: "Box.Get" } }).container().one().qualifiedName).toBe("Box");
+    expect(engine.query().files("client.go").members().where({ attrs: { qualifiedName: "net.Box.Get" } }).container().one().qualifiedName).toBe("net.Box");
 
-    const clientMembers = engine.query().files("client.go").declarations({ qualifiedName: "socketClient" }).members().all().items;
+    const clientMembers = engine.query().files("client.go").declarations({ qualifiedName: "net.socketClient" }).members().all().items;
     expect(clientMembers.map(({ attrs, subkind }) => [attrs?.qualifiedName, subkind])).toEqual([
-      ["socketClient.conn", "field"],
-      ["socketClient.buf", "field"],
-      ["socketClient.a", "field"],
-      ["socketClient.b", "field"],
-      ["socketClient.read", "method"],
-      ["socketClient.valMethod", "method"],
+      ["net.socketClient.conn", "field"],
+      ["net.socketClient.buf", "field"],
+      ["net.socketClient.a", "field"],
+      ["net.socketClient.b", "field"],
+      ["net.socketClient.read", "method"],
+      ["net.socketClient.valMethod", "method"],
     ]);
     expect(engine.query().files("client.go").members({ name: "Embedded" }).expect(0).ok).toBe(true);
   });
@@ -124,6 +127,29 @@ describe("Go tree-sitter table", () => {
       ["os", "os"],
       ["net/http", "net/http"],
     ]);
+  });
+
+  it("qualifies Go names with the repository directory once, using the package name at the root", () => {
+    const engine = engineOf({
+      "root.go": "package api\nfunc Root() {}\n",
+      "bus/message.go": "package bus\ntype Client struct{}\nfunc (c Client) Serve() {}\n",
+      "bus/mock/message.go": "package mock\nfunc Serve() {}\n",
+    });
+
+    expect(engine.query().files("root.go").declarations({ qualifiedName: "api.Root" }).one().name).toBe("Root");
+    const method = engine.query().files("bus/message.go").members().where({ attrs: { qualifiedName: "bus.Client.Serve" } }).one();
+    expect(engine.query().files("bus/message.go").members().where({ attrs: { qualifiedName: "bus.Client.Serve" } }).container().one().qualifiedName)
+      .toBe("bus.Client");
+    expect(method.name).toBe("Serve");
+    expect(engine.query().files("bus/mock/message.go").declarations({ qualifiedName: "bus/mock.Serve" }).one().name).toBe("Serve");
+  });
+
+  it("omits function-local vars while retaining package vars and local types", () => {
+    const engine = engineOf({ "locals.go": "package main\nvar packageValue int\nvar (groupedValue int)\nfunc run() { var localValue int; shortValue := 1; _ = func() { var nested int; _ = nested }; type Local struct{} }\n" });
+    const declarations = engine.query().files("locals.go").declarations().all().items;
+    expect(declarations.filter(({ subkind }) => subkind === "variable").map(({ name, qualifiedName, exported }) => [name, qualifiedName, exported]))
+      .toEqual([["packageValue", "main.packageValue", false], ["groupedValue", "main.groupedValue", false]]);
+    expect(declarations.some(({ name }) => name === "Local")).toBe(true);
   });
 
   it("captures selector and bare calls with optional receiver while keeping relation:calls and relation:imports not-collected", () => {
@@ -200,14 +226,47 @@ describe("Go tree-sitter table", () => {
       ].join("\n"),
     });
 
-    const methodOwner = engine.query().files("main.go").members().where({ attrs: { qualifiedName: "Socket.write" } }).container().one();
-    const localType = engine.query().files("main.go").declarations({ qualifiedName: "shadow.Socket" }).one();
-    const localOwner = engine.query().files("main.go").declarations({ qualifiedName: "shadow.Socket" }).container().one();
+    const methodOwner = engine.query().files("main.go").members().where({ attrs: { qualifiedName: "main.Socket.write" } }).container().one();
+    const localType = engine.query().files("main.go").declarations({ qualifiedName: "main.shadow.Socket" }).one();
+    const localOwner = engine.query().files("main.go").declarations({ qualifiedName: "main.shadow.Socket" }).container().one();
     expect(methodOwner.location.line).toBe(2);
-    expect(methodOwner.qualifiedName).toBe("Socket");
+    expect(methodOwner.qualifiedName).toBe("main.Socket");
     expect(localType.location.line).toBe(3);
     expect(localOwner.location.line).toBe(3);
-    expect(localOwner.qualifiedName).toBe("shadow");
+    expect(localOwner.qualifiedName).toBe("main.shadow");
+  });
+
+  it("attaches unique same-package receivers across files and scopes missing or ambiguous receiver limits", () => {
+    const engine = engineOf({
+      "types.go": "package p\ntype Widget struct{}\ntype Other struct{}\n",
+      "methods.go": "package p\nfunc (w *Widget) Copy() {}\nfunc (g *Ghost) Orphan() {}\nfunc (c *Cross) Ambiguous() {}\nfunc (f *Foreign) WrongPackage() {}\n",
+      "cross-one.go": "package p\ntype Cross struct{}\n",
+      "cross-two.go": "package p\ntype Cross struct{}\n",
+      "other-package.go": "package q\ntype Foreign struct{}\n",
+    });
+    const widget = engine.query().files("types.go").declarations({ name: "Widget" }).members().all();
+    const typeFileMembers = engine.query().files("types.go").members().all();
+    const other = engine.query().files("**/*.go").declarations({ name: "Other" }).members().expect(0);
+    const methods = engine.query().files("methods.go").members().all();
+    const ambiguous = engine.query().files("cross-one.go").declarations({ name: "Cross" }).members().expect(0);
+    expect([widget.items.length, widget.items.map(({ name, location }) => [name, location.file]), widget.limits]).toEqual([1, [["Copy", "methods.go"]], []]);
+    expect([typeFileMembers.items, typeFileMembers.limits]).toEqual([[], []]);
+    expect(ambiguous.ok).toBe(false);
+    expect(ambiguous.limits).toEqual([expect.objectContaining({
+      detail: expect.stringContaining("Cross.Ambiguous"), kind: "not-collected",
+      location: expect.objectContaining({ file: "methods.go" }), provider: "go",
+    })]);
+    expect([other.ok, other.limits]).toEqual([true, []]);
+    expect(methods.items.map(({ name }) => name).sort()).toEqual(["Ambiguous", "Copy", "Orphan", "WrongPackage"]);
+    const limitDetails = methods.limits.map(({ detail }) => detail);
+    expect(limitDetails).toHaveLength(3);
+    expect(limitDetails).toEqual(expect.arrayContaining([
+      expect.stringContaining("Cross.Ambiguous"), expect.stringContaining("Foreign.WrongPackage"), expect.stringContaining("Ghost.Orphan"),
+    ]));
+    expect(engine.query().files("methods.go").members({ name: "Orphan" }).container().all().items.map(({ kind }) => kind))
+      .toEqual(["module"]);
+    expect(engine.query().files("methods.go").members({ name: "Copy" }).container().all().items.map(({ qualifiedName }) => qualifiedName))
+      .toEqual(["p.Widget"]);
   });
 
   it("nests fields inside inline struct fields under the enclosing field rather than the outer struct", () => {
@@ -222,12 +281,12 @@ describe("Go tree-sitter table", () => {
       ].join("\n"),
     });
 
-    const tls = engine.query().files("config.go").members().where({ attrs: { qualifiedName: "Config.TLS" } }).one();
-    const enabled = engine.query().files("config.go").members().where({ attrs: { qualifiedName: "Config.TLS.Enabled" } }).one();
+    const tls = engine.query().files("config.go").members().where({ attrs: { qualifiedName: "config.Config.TLS" } }).one();
+    const enabled = engine.query().files("config.go").members().where({ attrs: { qualifiedName: "config.Config.TLS.Enabled" } }).one();
     expect([tls.subkind, enabled.subkind]).toEqual(["field", "field"]);
-    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "Config.TLS" } }).container().one().qualifiedName).toBe("Config");
-    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "Config.TLS.Enabled" } }).container().one().qualifiedName).toBe("Config.TLS");
-    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "Config.Enabled" } }).expect(0).ok).toBe(true);
-    expect(engine.query().files("config.go").declarations({ qualifiedName: "Config.Enabled" }).expect(0).ok).toBe(true);
+    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "config.Config.TLS" } }).container().one().qualifiedName).toBe("config.Config");
+    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "config.Config.TLS.Enabled" } }).container().one().qualifiedName).toBe("config.Config.TLS");
+    expect(engine.query().files("config.go").members().where({ attrs: { qualifiedName: "config.Config.Enabled" } }).expect(0).ok).toBe(true);
+    expect(engine.query().files("config.go").declarations({ qualifiedName: "config.Config.Enabled" }).expect(0).ok).toBe(true);
   });
 });

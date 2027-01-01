@@ -14,7 +14,8 @@ import { wgsl, type WgslParser } from "arch-engine/wgsl";
 import type { RustArchitectureOptions, RustParser } from "arch-engine/rust";
 import {
   canonicalPath, createPackageSurfaceQuery, declaredPackageNames, packageSurfaceExtension, packageSurfaceFactsKey,
-  resolveConsumerTarget, sourceTreeQuery, requireQueryProject, type FactQuery, type PackageSurfaceFacts,
+  printNode, queryingContractVersion, requireQuerySession, resolveConsumerTarget, sourceTreeQuery,
+  type CompilerNode, type CompilerSymbol, type FactQuery, type PackageSurfaceFacts, type QuerySession, type Source,
   type PackageSurfaceQueryConfig,
 } from "arch-engine/querying";
 import { formatFindings } from "arch-engine/reporting";
@@ -27,16 +28,47 @@ declare const requiredFactKey: RequireFactKey<string>;
 const sharedFactKey: ImportFactKey<string> = requiredFactKey;
 const sharedRequiredFactKey: RequireFactKey<string> = importedFactKey;
 
+const version: 2 = queryingContractVersion;
+const nativeQuery: FactQuery<string> = { key: { id: `typed-extension-v${version}` }, collect(context) {
+  const session: QuerySession = requireQuerySession(context);
+  const nodes: CompilerNode[] = [];
+  for (const { filePath } of context.sourceModules) {
+    const source: Source | undefined = session.sourceFor(filePath);
+    if (source) for (const statement of source.statements) {
+      if (session.ast.isImportDeclaration(statement)) nodes.push(statement.moduleSpecifier);
+    }
+  }
+  return nodes.map((node) => session.resolutionOf(node).state);
+} };
 const query: FactQuery<string | undefined> = { key: { id: "typed-extension" }, collect(context) {
-  const project = requireQueryProject(context);
-  const declaredPackages = declaredPackageNames(context.files);
-  return project.getSourceFiles().flatMap((file) => file.getImportDeclarations().map((declaration) =>
-    resolveConsumerTarget({ compilerOptions: project.getCompilerOptions(), declaredPackages,
-      consumer: canonicalPath(context.files, file.getFilePath()), files: context.files, importer: file.compilerNode,
-      rootDirectory: context.rootDirectory, specifier: declaration.getModuleSpecifier().compilerNode })));
+  const session = requireQuerySession(context);
+  const { ast } = session;
+  const { files } = context;
+  const declared: ReadonlySet<string> = declaredPackageNames(files);
+  // @ts-expect-error The mutable project adapter is no longer public.
+  type Removed = import("arch-engine/querying").LegacyQueryContext;
+  // @ts-expect-error A compiler session cannot be replaced with a project.
+  void context.project;
+  return context.sourceModules.flatMap(({ filePath }) => {
+    const source = session.sourceFor(filePath);
+    if (!source) return [];
+    const consumer = canonicalPath(files, source.fileName);
+    const [symbol]: readonly (CompilerSymbol | undefined)[] = session.moduleSymbols([source]);
+    if (symbol) session.symbolDeclarations([symbol]);
+    return source.statements.flatMap((node) => {
+      if (!ast.isImportDeclaration(node) || !ast.isStringLiteralLikeNode(node.moduleSpecifier)) return [];
+      const specifier = node.moduleSpecifier;
+      const text: string = printNode(session, node);
+      void [declared, text];
+      // @ts-expect-error Module resolution requires a native literal, not its spelling.
+      const detached: Parameters<typeof resolveConsumerTarget>[0]["specifier"] = specifier.text;
+      return [resolveConsumerTarget({ session, files, consumer, specifier })];
+    });
+  });
 } };
 const config: ArchitectureConfig = {
-  layers: [], queries: [sourceTreeQuery, query], rules: [() => []], moduleKind: () => "production",
+  compilerOptions: { allowJs: true, checkJs: false },
+  layers: [], queries: [sourceTreeQuery, nativeQuery, query], rules: [() => []], moduleKind: () => "production",
   compat: { strict: false }, sourceGlobs: ["src/**/*.ts"], sourceRoots: ["src"], tsConfigFilePath: "tsconfig.json",
 };
 withArchitectureFixture({ "src/value.ts": "import './sample.frag?raw'; export const value = true;", "src/sample.frag": "void main() {}" }, ({ rootDirectory }) =>

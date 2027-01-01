@@ -1,13 +1,10 @@
 import { describe, expect, it } from "@jest/globals";
 
 import { createSnapshot, snapshotFromFiles, SnapshotFileSystem, type UncapturedEntry } from "../snapshot";
-import { workspaceMembership, workspacePackages } from "./workspace-membership";
+import { workspaceMembership } from "./workspace-membership";
 
 const membership = (files: Readonly<Record<string, string>>) =>
   workspaceMembership(new SnapshotFileSystem(snapshotFromFiles(files)));
-
-const packages = (files: Readonly<Record<string, string>>) =>
-  workspacePackages(new SnapshotFileSystem(snapshotFromFiles(files)));
 
 describe("workspace package membership", () => {
   it("uses package.json workspace patterns only when pnpm metadata is absent", () => {
@@ -24,15 +21,7 @@ describe("workspace package membership", () => {
     ]));
     expect(result.ambiguous).toEqual(new Map());
     expect(result.inputErrors).toEqual([]);
-    expect(packages({
-      "package.json": "{\"workspaces\":{\"packages\":[\"packages/*\", \"apps/*/\"]}}",
-      "packages/calc/package.json": "{\"name\":\"calc\"}",
-      "apps/web/package.json": "{\"name\":\"web\"}",
-      "outside/package.json": "{\"name\":\"outside\"}",
-    })).toEqual(new Map([
-      ["calc", ["packages/calc"]],
-      ["web", ["apps/web"]],
-    ]));
+    expect(result.members.has("outside")).toBe(false);
   });
 
   it("applies exclusions before package-name ambiguity regardless of pattern order", () => {
@@ -60,7 +49,7 @@ describe("workspace package membership", () => {
     }
   });
 
-  it("reports duplicate package names independently in ambiguous and workspacePackages", () => {
+  it("keeps duplicate package names ambiguous and out of the unique member set", () => {
     const files = {
       "pnpm-workspace.yaml": "packages: [\"packages/*/\"]",
       "packages/one/package.json": "{\"name\":\"duplicate\"}",
@@ -71,7 +60,7 @@ describe("workspace package membership", () => {
     expect(result.members).toEqual(new Map());
     expect(result.ambiguous).toEqual(new Map([["duplicate", ["packages/one", "packages/two"]]]));
     expect(result.inputErrors).toEqual([]);
-    expect(packages(files)).toEqual(new Map([["duplicate", ["packages/one", "packages/two"]]]));
+    expect(result.members.has("duplicate")).toBe(false);
   });
 
   it("blocks fallback to package.json workspaces and emits parse-error when pnpm metadata is invalid", () => {
@@ -99,11 +88,7 @@ describe("workspace package membership", () => {
       expect(result.inputErrors).toEqual([
         { detail: expect.any(String), filePath: "pnpm-workspace.yaml", kind: "parse-error" },
       ]);
-      expect(packages({
-        "package.json": "{\"workspaces\":[\"packages/*\"]}",
-        "pnpm-workspace.yaml": yaml,
-        "packages/calc/package.json": "{\"name\":\"calc\"}",
-      })).toEqual(new Map());
+      expect(result.members.has("calc")).toBe(false);
     }
   });
 

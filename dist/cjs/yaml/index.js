@@ -10,22 +10,16 @@ const yaml_1 = require("yaml");
 const source_globs_1 = require("../core/source-globs");
 const querying_1 = require("../querying");
 const cache_1 = require("../engine/cache");
+const provider_1 = require("../engine/provider");
 const schema_1 = require("../engine/schema");
 exports.YAML_PARSER_ASSET = { package: "yaml", version: "2.9.1", license: "ISC" };
 exports.yamlFactsKey = (0, querying_1.defineFactKey)("yaml-paths");
 const defaultGlobs = ["**/*.yaml", "**/*.yml"];
 const excluded = ["dist", "target"];
-const collectorVersion = "u9-yaml-v1";
+const collectorVersion = "u9-yaml-v2";
 const contextFor = (files, sourceModules) => ({
-    files, layers: [], project: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
+    files, layers: [], session: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
 });
-const universeOf = (files, globs, skip) => {
-    const patterns = globs.map(source_globs_1.globRegex);
-    return [...new Set([...files.listFiles(), ...files.provenance.limits.map(({ path: file }) => file)])]
-        .filter((file) => patterns.some((pattern) => pattern.test(file)) &&
-        !skip.some((directory) => file === directory || file.startsWith(`${directory}/`)) &&
-        !(0, source_globs_1.isExcludedDirectory)(node_path_1.default.posix.dirname(file), skip)).sort();
-};
 const collectFile = (file, source) => {
     const lineCounter = new yaml_1.LineCounter();
     try {
@@ -105,7 +99,7 @@ const collectFile = (file, source) => {
             walk(documents[0].contents, "", moduleId);
         const errors = documents.flatMap(({ errors: parseErrors }) => parseErrors.map((error) => error.message));
         if (documents.length > 1)
-            errors.push("multiple YAML documents are not collected beyond the first document");
+            unknownPaths.push({ detail: "multiple YAML documents are not collected beyond the first document" });
         return { declarations, errors, file, unknownPaths };
     }
     catch (error) {
@@ -162,16 +156,16 @@ const yaml = (options = {}) => {
             const sourceModules = [...new Set(globs.flatMap((glob) => (0, source_globs_1.filesForPattern)(files, glob, skip)))].sort()
                 .map((filePath) => ({ filePath, kind: "production" }));
             const catalog = (0, querying_1.collectFactCatalog)(contextFor(files, sourceModules), [collectQuery]);
-            const universe = universeOf(files, globs, skip);
+            const universe = (0, provider_1.universeOf)(files, globs, skip);
             return { catalog, factKeys: [exports.yamlFactsKey], output: normalise(catalog.read(exports.yamlFactsKey), universe) };
         },
         configKey: (0, cache_1.canonicalConfigKey)({
-            excludedDirectories: skip, globs, name: "yaml", parser: exports.YAML_PARSER_ASSET.version, version: collectorVersion,
+            excludedDirectories: skip, globs, name: "yaml", parser: exports.YAML_PARSER_ASSET.version, selectionVersion: source_globs_1.SOURCE_SELECTION_VERSION, version: collectorVersion,
         }),
         excludedDirectories: skip,
         name: "yaml",
         sourceGlobs: globs,
-        sources: (files) => universeOf(files, globs, skip),
+        sources: (files) => (0, provider_1.universeOf)(files, globs, skip),
     };
 };
 exports.yaml = yaml;

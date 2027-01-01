@@ -294,5 +294,6 @@ describe("Python call resolution", () => {
   it("emits an unresolved relation when the call entity has no extracted metadata", () => {
     const relation = resolve(makeCall("run()", "bare", ["run"]), [scope()], [], importIndex(), false);
     expect(relation).toMatchObject({ attrs: { reason: "unresolved" }, resolved: false, toText: "run()" });
+    expect(relation.attrs?.calleeName).toBeUndefined();
   });
 });

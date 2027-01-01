@@ -6,6 +6,7 @@ import {
   type SourceDirectoryFact,
   type SourceModuleFact,
 } from "./index";
+import { isWithin } from "./relations";
 
 export class FactCollection<T> implements Iterable<T> {
   constructor(readonly items: readonly T[]) {}
@@ -58,7 +59,7 @@ export class ModuleCollection extends FactCollection<SourceModuleFact> {
 
   inDirectory(directory: string): ModuleCollection {
     return new ModuleCollection(
-      this.items.filter(({ filePath }) => filePath === directory || filePath.startsWith(`${directory}/`)),
+      this.items.filter(({ filePath }) => isWithin(filePath, directory)),
     );
   }
 }
@@ -74,7 +75,7 @@ export class ClassCollection extends FactCollection<ClassFact> {
 
   inDirectory(directory: string): ClassCollection {
     return new ClassCollection(
-      this.items.filter(({ filePath }) => filePath === directory || filePath.startsWith(`${directory}/`)),
+      this.items.filter(({ filePath }) => isWithin(filePath, directory)),
     );
   }
 }
@@ -100,9 +101,7 @@ export class EdgeCollection extends FactCollection<ConsumerEdgeFact> {
 export class DirectoryCollection extends FactCollection<SourceDirectoryFact> {
   under(directory: string): DirectoryCollection {
     return new DirectoryCollection(
-      this.items.filter(({ directoryPath }) =>
-        directoryPath === directory || directoryPath.startsWith(`${directory}/`),
-      ),
+      this.items.filter(({ directoryPath }) => isWithin(directoryPath, directory)),
     );
   }
 }

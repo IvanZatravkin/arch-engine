@@ -7,6 +7,7 @@ exports.persistCachedStore = exports.resolveCachedStore = exports.buildStoreFrom
 /** Purpose: Cache normalised provider outputs and stores per snapshot fingerprint and provider configuration. */
 const node_crypto_1 = require("node:crypto");
 const node_path_1 = __importDefault(require("node:path"));
+const store_cache_1 = require("../snapshot/store-cache");
 const store_1 = require("./store");
 const DEFAULT_MEMORY_LIMIT = 16;
 const canonical = (value) => {
@@ -35,7 +36,7 @@ const storeCacheKey = (provenance, providers) => {
         fingerprint: provenance.snapshot.fingerprint,
         providers: providerKeys,
         root: provenance.snapshot.root,
-        v: 6,
+        v: store_cache_1.STORE_CACHE_VERSION,
         ...(provenance.snapshot.captureDigests === undefined ? {} : {
             captureDigests: provenance.snapshot.captureDigests, revision: provenance.snapshot.revision, evidenceVersion: 1,
         }),
@@ -112,7 +113,7 @@ const createMemoryStoreCache = (maxEntries = DEFAULT_MEMORY_LIMIT) => {
         },
         get(key) {
             const hit = entries.get(key);
-            if (hit === undefined)
+            if (hit?.v !== store_cache_1.STORE_CACHE_VERSION || hit.key !== key)
                 return undefined;
             entries.delete(key);
             entries.set(key, hit);
@@ -180,7 +181,7 @@ const buildStoreFromOutputs = (files, outputs) => {
 };
 exports.buildStoreFromOutputs = buildStoreFromOutputs;
 const hydratePayload = (files, cacheKey, payload) => {
-    if (payload.v !== 6 || payload.key !== cacheKey)
+    if (payload.v !== store_cache_1.STORE_CACHE_VERSION || payload.key !== cacheKey)
         return undefined;
     try {
         const outputs = payload.outputs.map(exports.deserialiseProviderOutput);
@@ -228,7 +229,7 @@ const persistCachedStore = (files, cacheKey, instance, outputs, catalogEntries, 
         catalogs: catalogEntries,
         key: cacheKey,
         outputs: outputs.map(exports.serialiseProviderOutput),
-        v: 6,
+        v: store_cache_1.STORE_CACHE_VERSION,
     };
     if (cache === undefined) {
         (0, exports.setProcessCachedPayload)(cacheKey, payload);

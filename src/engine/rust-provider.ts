@@ -1,5 +1,5 @@
 /** Purpose: Collect Rust facts and wire their provider output. */
-import { globRegex } from "../core/source-globs";
+import { SOURCE_SELECTION_VERSION, globRegex } from "../core/source-globs";
 import { collectFactCatalog, sourceTreeFactsKey, type FactQuery } from "../querying";
 import type { SourceModuleKind } from "../querying/source-tree";
 import { collectRustParseLimits, createRustSourceTreeQuery, createRustSyntaxQuery, rustSyntaxFactsKey, type RustParser } from "../rust";
@@ -138,6 +138,7 @@ export const rust = (options: RustProviderOptions): EngineProvider => ({
     moduleKinds: options.moduleKinds,
     name: "rust",
     parserKey: options.parserKey,
+    selectionVersion: SOURCE_SELECTION_VERSION,
   }),
   name: "rust",
   sourceGlobs: options.globs ?? providerGlobs.rust,

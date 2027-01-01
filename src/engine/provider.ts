@@ -64,11 +64,11 @@ export const contextFlags = {
 export const contextFor = (
   files: SnapshotFileSystem,
   sourceModules: readonly SourceModuleInput[],
-  project: QueryContext["project"],
+  session: QueryContext["session"],
   includeReviewEvidence = false,
   flags = contextFlags,
 ): QueryContext & { readonly includeReviewEvidence: boolean } => ({
-  ...flags, files, includeReviewEvidence, project, rootDirectory: files.root, sourceModules,
+  ...flags, files, includeReviewEvidence, session, rootDirectory: files.root, sourceModules,
 });
 
 const moduleKind = (filePath: string): SourceModuleInput["kind"] => /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(filePath) ? "test" : "production";
@@ -94,6 +94,5 @@ export const universeOf = (
   const population = new Set([...files.listFiles(), ...files.provenance.limits.map(({ path: filePath }) => filePath)]);
   return [...population].filter((filePath) => patterns.some((pattern) => pattern.test(filePath)) &&
     !isExcludedPath(filePath, excludedPaths) &&
-    !skip.some((directory) => filePath === directory || filePath.startsWith(`${directory}/`)) &&
-    !isExcludedDirectory(path.posix.dirname(filePath), skip)).sort();
+    !isExcludedDirectory(filePath, skip)).sort();
 };

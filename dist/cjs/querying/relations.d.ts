@@ -1,4 +1,5 @@
 import type { ConsumerEdgeFact, SourceTreeFacts } from "./index";
+export declare const isWithin: (pathName: string, directory: string) => boolean;
 export declare class GraphRelations {
     private readonly directories;
     private readonly edges;

@@ -2,12 +2,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Language } from "web-tree-sitter";
 
-import { globRegex, isExcludedDirectory } from "../core/source-globs";
+import { directoryCouldMatchGlob, expandGlobBraces, globRegex } from "../core/source-globs";
 import { openEngine, rust, rustParserWasmPath, typescript, unavailable, wgsl, yaml, type Engine, type EngineProvider, type EngineProviderName, type Step } from "../engine";
 import { filesStepFilter } from "../engine/capture-limits";
 import { ProviderUnavailable } from "../engine/open";
-import { excluded, isProviderInput, providerGlobs } from "../engine/provider";
+import { excluded, isProviderInput } from "../engine/provider";
 import { LANGUAGE_REGISTRY, type LanguageEntry } from "../languages";
 import type { RustParser } from "../rust";
 import { createTreeSitterProvider, getTreeSitterTable, grammarWasmPath, loadTreeSitterLanguage } from "../tree-sitter";
@@ -83,7 +84,6 @@ const loadTreeSitterProvider = async (entry: LanguageEntry): Promise<EngineProvi
     return unavailable(entry.id, `${entry.displayName} files exist but no tree-sitter query table is registered`);
   }
   try {
-    const { Language } = await import("web-tree-sitter");
     const runtime = await loadTreeSitterLanguage(row, {
       loadLanguage: (wasmPath) => Language.load(fs.readFileSync(wasmPath)),
       wasmPath: grammarWasmPath(entry.id),
@@ -121,71 +121,26 @@ const loadLanguageProvider = async (entry: LanguageEntry, snapshot: Snapshot, ts
 
 const ALL_PROVIDERS: readonly EngineProviderName[] = LANGUAGE_REGISTRY.map(({ id }) => id);
 
-const providerExtensions = (name: EngineProviderName): readonly string[] =>
-  providerGlobs[name].flatMap((glob) => {
-    const brace = /\.(\{[a-z\d,]+\})$/iu.exec(glob);
-    if (brace !== null) return brace[1]!.slice(1, -1).split(",");
-    const plain = /\.([a-z\d]+)$/iu.exec(glob);
-    return plain === null ? [] : [plain[1]!];
-  });
-
-const expandBraceOnce = (pattern: string): readonly string[] => {
-  const open = pattern.indexOf("{");
-  const close = open < 0 ? -1 : pattern.indexOf("}", open);
-  if (open < 0 || close < 0) return [pattern];
-  const prefix = pattern.slice(0, open);
-  const suffix = pattern.slice(close + 1);
-  return pattern.slice(open + 1, close).split(",").map((choice) => `${prefix}${choice}${suffix}`);
-};
-
-const expandBraces = (pattern: string): readonly string[] => {
-  let results = [pattern];
-  for (let pass = 0; pass < 4 && results.some((item) => item.includes("{")); pass += 1) {
-    results = results.flatMap(expandBraceOnce).slice(0, 32);
-  }
-  return results;
-};
-
 const globMatchesProviderExtension = (name: EngineProviderName, glob: string): boolean =>
-  expandBraces(glob).some((expanded) => {
+  (expandGlobBraces(glob) ?? [glob]).some((expanded) => {
     const match = /\.([a-z\d]+)$/iu.exec(expanded);
     return match !== null && isProviderInput(name, `__probe__.${match[1]}`);
   });
 
-const uncapturedDirectoryMatchesGlob = (dir: string, name: EngineProviderName, glob: string): boolean => {
-  const pattern = globRegex(glob);
-  const candidates: string[] = [];
-  for (const ext of providerExtensions(name)) {
-    candidates.push(`${dir}/__probe__.${ext}`, `${dir}/__probe__/__probe__.${ext}`);
-    for (const expanded of expandBraces(glob)) {
-      const replaceWildcards = (value: string): string => value
-        .replace(/\/\*\*$/u, `/__probe__.${ext}`)
-        .replace(/\/\*$/u, `/__probe__.${ext}`)
-        .replace(/^\*\*$/u, `__probe__.${ext}`)
-        .replace(/\*\*/gu, "__probe__")
-        .replace(/\*/gu, "__probe__")
-        .replace(/\?/gu, "x");
-      const probed = replaceWildcards(expanded);
-      candidates.push(probed, `${probed}.${ext}`);
-      if (expanded.startsWith("**/")) {
-        const inner = replaceWildcards(expanded.slice(3));
-        candidates.push(`${dir}/${inner}`, `${dir}/${inner}.${ext}`);
-      }
-    }
-  }
-  return candidates.some((candidate) =>
-    (candidate === dir || candidate.startsWith(`${dir}/`)) &&
-    pattern.test(candidate) &&
-    isProviderInput(name, candidate));
-};
+const isPrunableBeforeProvider = (step: Step): boolean =>
+  step[0] === "files" || step[0] === "declarations" || step[0] === "packages" || step[0] === "members" ||
+  (step[0] === "sites" && step[1]?.target === undefined);
 
 const neededProviders = (snapshot: Snapshot, paths: readonly string[], steps?: readonly Step[]): ReadonlySet<EngineProviderName> | undefined => {
   if (steps === undefined || steps.some(([name]) => name === "repositoryFiles")) return undefined;
   const detected = new Set(ALL_PROVIDERS.filter((name) => paths.some((filePath) => isProviderInput(name, filePath))));
-  const providerStep = steps.find((step): step is readonly ["provider", string] => step[0] === "provider");
-  if (providerStep !== undefined && ALL_PROVIDERS.includes(providerStep[1] as EngineProviderName)) {
-    const chosen = providerStep[1] as EngineProviderName;
-    if (detected.has(chosen)) return new Set([chosen]);
+  const providerIndex = steps.findIndex((step) => step[0] === "provider");
+  if (providerIndex >= 0) {
+    if (providerIndex > 0 && steps.slice(0, providerIndex).every(isPrunableBeforeProvider)) {
+      const chosen = steps[providerIndex]![1] as EngineProviderName;
+      if (ALL_PROVIDERS.includes(chosen) && detected.has(chosen)) return new Set([chosen]);
+    }
+    return undefined;
   }
   const hasRust = detected.has("rust");
   const first = steps[0];
@@ -205,8 +160,7 @@ const neededProviders = (snapshot: Snapshot, paths: readonly string[], steps?: r
         } else if (filter.globs.some((glob) => globMatchesProviderExtension(name, glob))) {
           matched.add(name);
         } else if (snapshot.uncaptured.some((entry) => entry.kind === "directory" && entry.reason !== "dependency-or-vcs-directory" &&
-          !isExcludedDirectory(entry.path, excluded) && filter.globs!.some((glob) =>
-            uncapturedDirectoryMatchesGlob(entry.path, name, glob)))) {
+          filter.globs!.some((glob) => directoryCouldMatchGlob(entry.path, excluded, glob)))) {
           matched.add(name);
         }
       }

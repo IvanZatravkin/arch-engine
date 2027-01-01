@@ -1,7 +1,7 @@
 /** Purpose: Resolve selector names and literal fragments for CSS property facts. */
-import { Node as MorphNode, SyntaxKind, VariableDeclarationKind } from "ts-morph";
-
-import { declarationsOf, projectPath } from "../symbols";
+import * as ast from "typescript7/ast";
+import { legacyPosition } from "../legacy-position";
+import { isConst, type StyleBindings } from "./bindings";
 
 export type StyleScalar = string | number | boolean | null;
 
@@ -13,45 +13,44 @@ export interface StylePropertyOrigin {
   readonly line: number;
 }
 
-export const originOf = (node: MorphNode, rootDirectory: string): StylePropertyOrigin => {
-  const source = node.getSourceFile().compilerNode;
+export const originOf = (node: ast.Node, lookup: StyleBindings): StylePropertyOrigin => {
+  const source = node.getSourceFile();
   const end = source.getLineAndCharacterOfPosition(node.getEnd());
   return {
-    column: node.getStart() - node.getStartLinePos() + 1,
+    ...legacyPosition(node),
     endColumn: end.character + 1,
     endLine: end.line + 1,
-    filePath: projectPath(node.getSourceFile(), rootDirectory),
-    line: node.getStartLineNumber(),
+    filePath: lookup.path(source),
   };
 };
 
-export const scopeOf = (node: MorphNode, rootDirectory: string): string => {
-  const { column, filePath, line } = originOf(node, rootDirectory);
+export const scopeOf = (node: ast.Node, lookup: StyleBindings): string => {
+  const { column, filePath, line } = originOf(node, lookup);
   return `${filePath}:${line}:${column}`;
 };
 
-export const literalValueOf = (node: MorphNode | undefined, seen = new Set<MorphNode>()): StyleScalar | undefined => {
+export const literalValueOf = (node: ast.Node | undefined, lookup: StyleBindings, seen = new Set<ast.Node>()): StyleScalar | undefined => {
   if (node === undefined || seen.has(node)) return undefined;
   seen.add(node);
-  if (MorphNode.isParenthesizedExpression(node) || MorphNode.isAsExpression(node) ||
-    MorphNode.isSatisfiesExpression(node) || MorphNode.isNonNullExpression(node))
-    return literalValueOf(node.getExpression(), seen);
-  if (MorphNode.isStringLiteral(node) || MorphNode.isNoSubstitutionTemplateLiteral(node)) return node.getLiteralText();
-  if (MorphNode.isNumericLiteral(node)) return node.getLiteralValue();
-  if (MorphNode.isPrefixUnaryExpression(node)) {
-    const operand = node.getOperand();
-    if (MorphNode.isNumericLiteral(operand)) {
-      if (node.getOperatorToken() === SyntaxKind.MinusToken) return -operand.getLiteralValue();
-      if (node.getOperatorToken() === SyntaxKind.PlusToken) return operand.getLiteralValue();
+  if (ast.isParenthesizedExpression(node) || ast.isAsExpression(node) ||
+    ast.isSatisfiesExpression(node) || ast.isNonNullExpression(node))
+    return literalValueOf(node.expression, lookup, seen);
+  if (ast.isStringLiteral(node) || ast.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ast.isNumericLiteral(node)) return Number(node.text);
+  if (ast.isPrefixUnaryExpression(node)) {
+    const operand = node.operand;
+    if (ast.isNumericLiteral(operand)) {
+      if (node.operator === ast.SyntaxKind.MinusToken) return -Number(operand.text);
+      if (node.operator === ast.SyntaxKind.PlusToken) return Number(operand.text);
     }
   }
-  if (node.getKindName() === "TrueKeyword") return true;
-  if (node.getKindName() === "FalseKeyword") return false;
-  if (node.getKindName() === "NullKeyword") return null;
-  if (MorphNode.isIdentifier(node)) {
-    const declaration = declarationsOf(node).find(MorphNode.isVariableDeclaration);
-    if (declaration?.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const)
-      return literalValueOf(declaration.getInitializer(), seen);
+  if (node.kind === ast.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ast.SyntaxKind.FalseKeyword) return false;
+  if (node.kind === ast.SyntaxKind.NullKeyword) return null;
+  if (ast.isIdentifier(node)) {
+    const declaration = lookup.declarations(node).find(ast.isVariableDeclaration);
+    if (declaration && isConst(declaration))
+      return literalValueOf(declaration.initializer, lookup, seen);
   }
   return undefined;
 };
@@ -68,21 +67,17 @@ export const selectorName = (
   ["from", "to"].includes(name) ||
   /^\d+%$/u.test(name);
 
-export const literalsOf = (node: MorphNode | undefined): string[] => {
+export const literalsOf = (node: ast.Node | undefined): string[] => {
   if (node === undefined) return [];
-  return [node, ...node.getDescendants()].flatMap((candidate) => {
-    if (
-      MorphNode.isStringLiteral(candidate) ||
-      MorphNode.isNoSubstitutionTemplateLiteral(candidate)
-    )
-      return [candidate.getLiteralText()];
-    return MorphNode.isTemplateExpression(candidate)
-      ? [
-          candidate.getHead().getLiteralText(),
-          ...candidate.getTemplateSpans().map((span) => span.getLiteral().getLiteralText()),
-        ]
-      : [];
-  });
+  const literals: string[] = [];
+  function visit(candidate: ast.Node): void {
+    if (ast.isStringLiteralLikeNode(candidate)) literals.push(candidate.text);
+    if (ast.isTemplateExpression(candidate))
+      literals.push(candidate.head.text, ...candidate.templateSpans.map((span) => span.literal.text));
+    candidate.forEachChild(visit);
+  }
+  visit(node);
+  return literals;
 };
 
 export type { StyleSelectorPredicate };

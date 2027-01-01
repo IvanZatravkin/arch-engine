@@ -32,9 +32,21 @@ const hintFor = (step: Step | undefined): string => {
 };
 
 const EXTENSION_RELATIONS: ReadonlySet<string> = new Set(["extension-link", "exposes", "entry-module", "style-origin"]);
-const checksUseResolution = (steps: readonly Step[]): boolean =>
-  steps.some(([name, arg]) => name === "imports" || name === "importedBy" || name === "reachable" ||
-    (name === "sources" && ((arg as RelationArg | undefined)?.kind === undefined || !EXTENSION_RELATIONS.has((arg as RelationArg).kind))));
+const FILTER_STEPS = new Set(["where", "provider", "orderBy", "limit"]);
+const canProduceImportSites = (step: Step | undefined): boolean => step?.[0] === "sites" &&
+  (step[1]?.kind === undefined || step[1]?.kind === "import" || step[1]?.kind === "use");
+
+const checksUseResolution = (steps: readonly Step[]): boolean => steps.some((step, index) => {
+  const [name, arg] = step;
+  const relation = arg as RelationArg | undefined;
+  const producer = name === "targets"
+    ? steps.slice(0, index).reverse().find(([previous]) => !FILTER_STEPS.has(previous))
+    : undefined;
+  return name === "imports" || name === "importedBy" || name === "reachable" ||
+    (name === "targets" && (relation?.kind === "imports" || relation?.kind === "re-exports" ||
+      (relation?.kind === undefined && canProduceImportSites(producer)))) ||
+    (name === "sources" && (relation?.kind === undefined || !EXTENSION_RELATIONS.has(relation.kind)));
+});
 
 export const blockingLimits = (steps: readonly Step[], limits: readonly Limit[]): readonly Limit[] => {
   const resolution = checksUseResolution(steps);

@@ -1,23 +1,14 @@
 /** Purpose: Collect style definitions selected by consumer-supplied framework syntax. */
-import {
-  Node as MorphNode,
-  SyntaxKind,
-  type Expression,
-  type Project,
-  type SourceFile,
-} from "ts-morph";
+import * as ast from "typescript7/ast";
 
 import { jsxIntrinsicName } from "../jsx";
-import {
-  comesFromPackageExport,
-  identitiesOf,
-  type PackageExportSelector,
-  type SymbolIdentity,
-} from "../symbols";
+import type { QuerySession } from "../ts7-session";
+import { isChecked, selectedSource } from "../ts7-session-syntax";
+import type { PackageExportSelector, SymbolIdentity } from "../ts7-symbols";
 
+import { styleBindings, type StyleBindings } from "./bindings";
+import { originOf, type StylePropertyOrigin, type StyleScalar, type StyleSelectorPredicate } from "./property-metadata";
 import { collectStyleValues } from "./value-walker";
-
-import type { StylePropertyOrigin, StyleScalar, StyleSelectorPredicate } from "./property-metadata";
 
 interface StyleAttributeSelector {
   readonly name: string;
@@ -83,162 +74,118 @@ interface StyleDefinitionFact {
 }
 
 const matchesFactory = (
-  node: MorphNode,
-  factories: readonly PackageExportSelector[],
+  node: ast.Node, factories: readonly PackageExportSelector[], lookup: StyleBindings,
 ): boolean =>
-  factories.some((selector) => comesFromPackageExport(node, selector)) ||
-  (MorphNode.isPropertyAccessExpression(node) &&
-    matchesFactory(node.getExpression(), factories));
-
-const intrinsicOf = (
-  node: MorphNode | undefined,
-  factories: readonly PackageExportSelector[],
-): string | undefined => {
-  if (node === undefined) return undefined;
-  if (MorphNode.isPropertyAccessExpression(node) && matchesFactory(node.getExpression(), factories))
-    return node.getName();
-  return MorphNode.isStringLiteral(node) || MorphNode.isNoSubstitutionTemplateLiteral(node)
-    ? node.getLiteralText()
-    : undefined;
-};
+  factories.some((selector) => lookup.matches(node, selector)) ||
+  (ast.isPropertyAccessExpression(node) && matchesFactory(node.expression, factories, lookup));
 
 interface StyleConstruction {
   readonly intrinsic: string | undefined;
-  readonly styles: readonly MorphNode[];
-  readonly target: MorphNode | undefined;
+  readonly styles: readonly ast.Node[];
+  readonly target: ast.Node | undefined;
 }
 
-const constructionOf = (
-  initializer: Expression,
-  factories: readonly PackageExportSelector[],
-): StyleConstruction | undefined => {
-  if (MorphNode.isTaggedTemplateExpression(initializer)) {
-    const tag = initializer.getTag();
-    if (MorphNode.isCallExpression(tag) && matchesFactory(tag.getExpression(), factories)) {
-      const target = tag.getArguments()[0];
-      return { intrinsic: intrinsicOf(target, factories), styles: [initializer.getTemplate()], target };
-    }
-    if (MorphNode.isPropertyAccessExpression(tag) && matchesFactory(tag.getExpression(), factories))
-      return { intrinsic: tag.getName(), styles: [initializer.getTemplate()], target: undefined };
+function constructionOf(
+  initializer: ast.Expression, factories: readonly PackageExportSelector[], lookup: StyleBindings,
+): StyleConstruction | undefined {
+  if (!ast.isTaggedTemplateExpression(initializer) && !ast.isCallExpression(initializer)) return undefined;
+  const expression = ast.isCallExpression(initializer) ? initializer.expression : initializer.tag;
+  const styles = ast.isCallExpression(initializer) ? initializer.arguments : [initializer.template];
+  if (ast.isCallExpression(expression) && matchesFactory(expression.expression, factories, lookup)) {
+    const target = expression.arguments[0];
+    const intrinsic = target && ast.isPropertyAccessExpression(target) && matchesFactory(target.expression, factories, lookup)
+      ? target.name.text
+      : target && ast.isStringLiteralLikeNode(target) ? target.text : undefined;
+    return { intrinsic, styles, target };
   }
-  if (!MorphNode.isCallExpression(initializer)) return undefined;
-  const expression = initializer.getExpression();
-  if (MorphNode.isCallExpression(expression) && matchesFactory(expression.getExpression(), factories)) {
-    const target = expression.getArguments()[0];
-    return {
-      intrinsic: intrinsicOf(target, factories),
-      styles: initializer.getArguments(),
-      target,
-    };
-  }
-  return MorphNode.isPropertyAccessExpression(expression) &&
-    matchesFactory(expression.getExpression(), factories)
-    ? { intrinsic: expression.getName(), styles: initializer.getArguments(), target: undefined }
-    : undefined;
-};
+  if (ast.isPropertyAccessExpression(expression) && matchesFactory(expression.expression, factories, lookup))
+    return { intrinsic: expression.name.text, styles, target: undefined };
+  return undefined;
+}
 
-const sourcePath = (source: SourceFile, rootDirectory: string): string => {
-  const normalized = source.getFilePath().replaceAll("\\", "/");
-  const root = rootDirectory.replaceAll("\\", "/");
-  return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
-};
-
-const attributeStyles = (
-  attribute: MorphNode,
-  selectors: readonly StyleAttributeSelector[],
-): readonly MorphNode[] => {
-  if (!MorphNode.isJsxAttribute(attribute)) return [];
-  const selector = selectors.find(({ name }) => name === attribute.getNameNode().getText());
-  const initializer = attribute.getInitializer();
-  if (selector === undefined || !MorphNode.isJsxExpression(initializer)) return [];
-  const expression = initializer.getExpression();
-  if (expression === undefined) return [];
-  if (selector.helper === undefined) return [expression];
-  if (MorphNode.isCallExpression(expression) && comesFromPackageExport(expression.getExpression(), selector.helper))
-    return expression.getArguments();
+function attributeStyles(
+  attribute: ast.JsxAttribute, selectors: readonly StyleAttributeSelector[], lookup: StyleBindings,
+): readonly ast.Node[] {
+  const selector = selectors.find(({ name }) => name === attribute.name.getText());
+  const { initializer } = attribute;
+  if (!selector || !initializer || !ast.isJsxExpression(initializer) || !initializer.expression) return [];
+  const expression = initializer.expression;
+  if (!selector.helper) return [expression];
+  if (ast.isCallExpression(expression) && lookup.matches(expression.expression, selector.helper))
+    return expression.arguments;
   return selector.helperMode === "unwrap" ? [expression] : [];
-};
+}
 
-const jsxDefinitions = (
-  source: SourceFile,
-  filePath: string,
-  rootDirectory: string,
-  selectors: readonly StyleAttributeSelector[],
-  isSelector: StyleSelectorPredicate | undefined,
-): StyleDefinitionFact[] =>
-  source.getDescendantsOfKind(SyntaxKind.JsxAttribute).flatMap((attribute) => {
-    const styles = attributeStyles(attribute, selectors);
-    if (styles.length === 0) return [];
-    const opening = attribute.getFirstAncestor(
-      (ancestor) =>
-        MorphNode.isJsxOpeningElement(ancestor) || MorphNode.isJsxSelfClosingElement(ancestor),
-    );
-    if (!MorphNode.isJsxOpeningElement(opening) && !MorphNode.isJsxSelfClosingElement(opening))
-      return [];
-    const tag = opening.getTagNameNode();
-    const values = collectStyleValues(styles, rootDirectory, isSelector);
-    const name = attribute.getNameNode().getText();
-    const tagName = tag.getText();
-    return [{
-      calls: [...values.calls].sort(),
-      filePath,
-      id: `${filePath}#${name}:${String(attribute.getStart())}`,
-      intrinsic: jsxIntrinsicName(tag),
-      column: attribute.getStart() - attribute.getStartLinePos() + 1,
-      endColumn: attribute.getSourceFile().compilerNode.getLineAndCharacterOfPosition(attribute.getEnd()).character + 1,
-      endLine: attribute.getSourceFile().compilerNode.getLineAndCharacterOfPosition(attribute.getEnd()).line + 1,
-      line: attribute.getStartLineNumber(),
-      properties: values.properties,
-      symbol: `${tagName}.${name}`,
-      target: identitiesOf(tag, rootDirectory),
-      unresolved: [...values.unresolved].sort(),
-      unknownValues: values.unknownValues,
-    }];
-  });
+function definition(
+  lookup: StyleBindings, isSelector: StyleSelectorPredicate | undefined, node: ast.Node, symbol: string,
+  id: string, { styles, intrinsic, target }: StyleConstruction,
+): StyleDefinitionFact {
+  const values = collectStyleValues(styles, lookup, isSelector);
+  return {
+    ...originOf(node, lookup),
+    calls: [...values.calls].sort(),
+    id, intrinsic, symbol,
+    properties: values.properties,
+    target: target ? lookup.identities(target) : [],
+    unresolved: [...values.unresolved].sort(),
+    unknownValues: values.unknownValues,
+  };
+}
+
+function collectFile(
+  session: QuerySession, filePath: string, root: string, config: StyleQueryConfig,
+): StyleDefinitionFact[] {
+  if (!/\.[cm]?[jt]sx?$/iu.test(filePath)) return [];
+  const source = selectedSource(session, filePath);
+  const checked = isChecked(session, source);
+  const lookup = styleBindings(session, root, checked);
+  const declarations: ast.VariableDeclaration[] = [];
+  const attributes: { attribute: ast.JsxAttribute; tag: ast.Node }[] = [];
+  const selectors = config.jsxAttributes ?? [];
+  const candidates: ast.Node[] = [];
+  for (const statement of source.statements) {
+    if (!ast.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const value = declaration.initializer;
+      if (!value || (!ast.isCallExpression(value) && !ast.isTaggedTemplateExpression(value))) continue;
+      declarations.push(declaration);
+      const callee = ast.isCallExpression(value) ? value.expression : value.tag;
+      candidates.push(ast.isCallExpression(callee) ? callee.expression : callee);
+    }
+  }
+  const visit = (node: ast.Node): void => {
+    if (ast.isJsxAttribute(node) && selectors.some(({ name }) => name === node.name.getText())) {
+      const opening = node.parent.parent;
+      if (ast.isJsxOpeningLikeElement(opening)) {
+        attributes.push({ attribute: node, tag: opening.tagName });
+        candidates.push(opening.tagName);
+        if (node.initializer) candidates.push(node.initializer);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  if (selectors.length) visit(source);
+  lookup.prime(candidates);
+  const results: StyleDefinitionFact[] = [];
+  for (const declaration of declarations) {
+    const construction = constructionOf(declaration.initializer!, config.factories, lookup);
+    if (!construction) continue;
+    const symbol = declaration.name.getText();
+    results.push(definition(lookup, config.isSelector, declaration, symbol, `${filePath}#${symbol}`, construction));
+  }
+  for (const { attribute, tag } of attributes) {
+    const styles = attributeStyles(attribute, selectors, lookup);
+    if (!styles.length) continue;
+    const name = attribute.name.getText();
+    results.push(definition(lookup, config.isSelector, attribute, `${tag.getText()}.${name}`,
+      `${filePath}#${name}:${attribute.getStart()}`, { styles, intrinsic: jsxIntrinsicName(tag), target: tag }));
+  }
+  return results;
+}
 
 const collectStyleDefinitions = (
-  project: Project,
-  productionFiles: ReadonlySet<string>,
-  rootDirectory: string,
-  config: StyleQueryConfig,
-): StyleDefinitionFact[] =>
-  project.getSourceFiles().flatMap((source) => {
-    const filePath = sourcePath(source, rootDirectory);
-    if (!productionFiles.has(filePath)) return [];
-    const declarations = source.getVariableDeclarations().flatMap((declaration) => {
-      const initializer = declaration.getInitializer();
-      const construction = initializer === undefined
-        ? undefined
-        : constructionOf(initializer, config.factories);
-      if (construction === undefined) return [];
-      const values = collectStyleValues(construction.styles, rootDirectory, config.isSelector);
-      const symbol = declaration.getName();
-      return [{
-        calls: [...values.calls].sort(),
-        filePath,
-        id: `${filePath}#${symbol}`,
-        intrinsic: construction.intrinsic,
-        column: declaration.getStart() - declaration.getStartLinePos() + 1,
-        endColumn: declaration.getSourceFile().compilerNode.getLineAndCharacterOfPosition(declaration.getEnd()).character + 1,
-        endLine: declaration.getSourceFile().compilerNode.getLineAndCharacterOfPosition(declaration.getEnd()).line + 1,
-        line: declaration.getStartLineNumber(),
-        properties: values.properties,
-        symbol,
-        target: construction.target === undefined
-          ? []
-          : identitiesOf(construction.target, rootDirectory),
-        unresolved: [...values.unresolved].sort(),
-        unknownValues: values.unknownValues,
-      }];
-    });
-    return [...declarations, ...jsxDefinitions(
-      source,
-      filePath,
-      rootDirectory,
-      config.jsxAttributes ?? [],
-      config.isSelector,
-    )];
-  });
+  session: QuerySession, productionFiles: ReadonlySet<string>, root: string, config: StyleQueryConfig,
+): StyleDefinitionFact[] => [...productionFiles].flatMap((file) => collectFile(session, file, root, config));
 
 export {
   collectStyleDefinitions,

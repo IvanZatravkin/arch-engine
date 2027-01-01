@@ -1,68 +1,54 @@
 /** Purpose: Resolve exact styled-callback inputs flowing into one CSS declaration. */
-import {
-  Node as MorphNode,
-  type CallExpression,
-  type FunctionDeclaration,
-  type FunctionExpression,
-  type ArrowFunction,
-  type ParameterDeclaration,
-} from "ts-morph";
-
-import { declarationsOf, projectPath, resolvedSymbol } from "../symbols";
+import * as ast from "typescript7/ast";
+import type { CallExpression, FunctionDeclaration, FunctionExpression, ArrowFunction, ParameterDeclaration } from "typescript7/ast";
+import type { StyleBindings } from "./bindings";
 
 const wholeStyleProps = "*";
 
-type StyleInputBindings = ReadonlyMap<string, ReadonlySet<string>>;
+type StyleInputBindings = ReadonlyMap<ast.Node, ReadonlySet<string>>;
 type Callable = ArrowFunction | FunctionDeclaration | FunctionExpression;
 
-const callableOf = (node: MorphNode): Callable | undefined => {
+const callableOf = (node: ast.Node): Callable | undefined => {
   if (
-    MorphNode.isArrowFunction(node) ||
-    MorphNode.isFunctionDeclaration(node) ||
-    MorphNode.isFunctionExpression(node)
+    ast.isArrowFunction(node) ||
+    ast.isFunctionDeclaration(node) ||
+    ast.isFunctionExpression(node)
   )
     return node;
-  if (!MorphNode.isVariableDeclaration(node)) return undefined;
-  const initializer = node.getInitializer();
+  if (!ast.isVariableDeclaration(node)) return undefined;
+  const initializer = node.initializer;
   return initializer !== undefined &&
-    (MorphNode.isArrowFunction(initializer) || MorphNode.isFunctionExpression(initializer))
+    (ast.isArrowFunction(initializer) || ast.isFunctionExpression(initializer))
     ? initializer
     : undefined;
 };
 
-const bindingKey = (node: MorphNode, rootDirectory: string): string | undefined => {
-  const declaration = resolvedSymbol(node.getSymbol())?.getDeclarations()[0];
-  return declaration === undefined
-    ? undefined
-    : `${projectPath(declaration.getSourceFile(), rootDirectory)}@${String(declaration.getStart())}`;
-};
-
 const addBinding = (
-  bindings: Map<string, ReadonlySet<string>>,
-  node: MorphNode,
+  bindings: Map<ast.Node, ReadonlySet<string>>,
+  node: ast.Node,
   inputs: ReadonlySet<string>,
-  rootDirectory: string,
+  lookup: StyleBindings,
 ): void => {
-  const key = bindingKey(node, rootDirectory);
+  const key = lookup.declarations(node)[0];
   if (key !== undefined && inputs.size > 0) bindings.set(key, inputs);
 };
 
 const bindParameter = (
-  bindings: Map<string, ReadonlySet<string>>,
+  bindings: Map<ast.Node, ReadonlySet<string>>,
   parameter: ParameterDeclaration,
   origins: ReadonlySet<string>,
-  rootDirectory: string,
+  lookup: StyleBindings,
 ): void => {
-  const name = parameter.getNameNode();
-  if (MorphNode.isIdentifier(name)) {
-    addBinding(bindings, name, origins, rootDirectory);
+  const name = parameter.name;
+  if (ast.isIdentifier(name)) {
+    addBinding(bindings, name, origins, lookup);
     return;
   }
-  if (!MorphNode.isObjectBindingPattern(name)) return;
-  for (const element of name.getElements()) {
-    const local = element.getNameNode();
-    if (MorphNode.isIdentifier(local)) {
-      const property = (element.getPropertyNameNode()?.getText() ?? local.getText()).replace(
+  if (!ast.isObjectBindingPattern(name)) return;
+  for (const element of name.elements) {
+    const local = element.name;
+    if (local && ast.isIdentifier(local)) {
+      const property = (element.propertyName?.getText() ?? local.getText()).replace(
         /^['"]|['"]$/gu,
         "",
       );
@@ -70,118 +56,118 @@ const bindParameter = (
         bindings,
         local,
         origins.has(wholeStyleProps) ? new Set([property]) : origins,
-        rootDirectory,
+        lookup,
       );
     }
   }
 };
 
 const identifierOrigins = (
-  node: MorphNode,
+  node: ast.Node,
   bindings: StyleInputBindings,
-  rootDirectory: string,
-  seen: Set<MorphNode>,
+  lookup: StyleBindings,
+  seen: Set<ast.Node>,
 ): Set<string> => {
-  const bound = bindingKey(node, rootDirectory);
+  const bound = lookup.declarations(node)[0];
   const direct = bound === undefined ? undefined : bindings.get(bound);
   if (direct !== undefined) return new Set(direct);
-  const declaration = declarationsOf(node)[0];
-  return MorphNode.isVariableDeclaration(declaration) || MorphNode.isBindingElement(declaration)
-    ? originsOf(declaration.getInitializer(), bindings, rootDirectory, seen)
+  return bound && (ast.isVariableDeclaration(bound) || ast.isBindingElement(bound))
+    ? originsOf(bound.initializer, bindings, lookup, seen)
     : new Set();
 };
 
 const elementAccessOrigins = (
-  node: MorphNode,
+  node: ast.Node,
   bindings: StyleInputBindings,
-  rootDirectory: string,
-  seen: Set<MorphNode>,
+  lookup: StyleBindings,
+  seen: Set<ast.Node>,
 ): Set<string> => {
-  if (!MorphNode.isElementAccessExpression(node)) return new Set();
-  const base = originsOf(node.getExpression(), bindings, rootDirectory, seen);
-  const argument = node.getArgumentExpression();
+  if (!ast.isElementAccessExpression(node)) return new Set();
+  const base = originsOf(node.expression, bindings, lookup, seen);
+  const argument = node.argumentExpression;
   if (
     base.has(wholeStyleProps) &&
     argument !== undefined &&
-    (MorphNode.isStringLiteral(argument) || MorphNode.isNoSubstitutionTemplateLiteral(argument))
+    (ast.isStringLiteral(argument) || ast.isNoSubstitutionTemplateLiteral(argument))
   )
-    return new Set([argument.getLiteralText()]);
+    return new Set([argument.text]);
   const origins = new Set(base);
-  for (const origin of originsOf(argument, bindings, rootDirectory, seen)) origins.add(origin);
+  for (const origin of originsOf(argument, bindings, lookup, seen)) origins.add(origin);
   return origins;
 };
 
 function originsOf(
-  node: MorphNode | undefined,
+  node: ast.Node | undefined,
   bindings: StyleInputBindings,
-  rootDirectory: string,
-  seen = new Set<MorphNode>(),
+  lookup: StyleBindings,
+  seen = new Set<ast.Node>(),
 ): Set<string> {
   if (node === undefined || seen.has(node)) return new Set();
   seen.add(node);
-  if (MorphNode.isIdentifier(node)) return identifierOrigins(node, bindings, rootDirectory, seen);
-  if (MorphNode.isPropertyAccessExpression(node)) {
-    const base = originsOf(node.getExpression(), bindings, rootDirectory, seen);
-    return base.has(wholeStyleProps) ? new Set([node.getName()]) : base;
+  if (ast.isIdentifier(node)) return identifierOrigins(node, bindings, lookup, seen);
+  if (ast.isPropertyAccessExpression(node)) {
+    const base = originsOf(node.expression, bindings, lookup, seen);
+    return base.has(wholeStyleProps) ? new Set([node.name.text]) : base;
   }
-  if (MorphNode.isElementAccessExpression(node))
-    return elementAccessOrigins(node, bindings, rootDirectory, seen);
+  if (ast.isElementAccessExpression(node))
+    return elementAccessOrigins(node, bindings, lookup, seen);
   const origins = new Set<string>();
-  for (const child of node.getChildren())
-    for (const origin of originsOf(child, bindings, rootDirectory, seen)) origins.add(origin);
+  node.forEachChild((child) => {
+    for (const origin of originsOf(child, bindings, lookup, seen)) origins.add(origin);
+  });
   return origins;
 }
 
 const rootStyleBindings = (
-  node: MorphNode,
+  node: ast.Node,
   inherited: StyleInputBindings,
-  rootDirectory: string,
+  lookup: StyleBindings,
 ): StyleInputBindings => {
   const callable = callableOf(node);
   if (callable === undefined) return inherited;
   const bindings = new Map(inherited);
-  for (const parameter of callable.getParameters())
-    bindParameter(bindings, parameter, new Set([wholeStyleProps]), rootDirectory);
+  for (const parameter of callable.parameters)
+    bindParameter(bindings, parameter, new Set([wholeStyleProps]), lookup);
   return bindings;
 };
 
 const calledStyleBindings = (
-  declaration: MorphNode,
+  declaration: ast.Node,
   call: CallExpression,
   inherited: StyleInputBindings,
-  rootDirectory: string,
+  lookup: StyleBindings,
 ): StyleInputBindings => {
   const callable = callableOf(declaration);
   if (callable === undefined) return inherited;
   const bindings = new Map(inherited);
-  callable.getParameters().forEach((parameter, index) => {
-    const origins = originsOf(call.getArguments()[index], inherited, rootDirectory);
-    bindParameter(bindings, parameter, origins, rootDirectory);
+  callable.parameters.forEach((parameter, index) => {
+    const origins = originsOf(call.arguments[index], inherited, lookup);
+    bindParameter(bindings, parameter, origins, lookup);
   });
   return bindings;
 };
 
 const styleInputsOf = (
-  node: MorphNode | undefined,
+  node: ast.Node | undefined,
   bindings: StyleInputBindings,
-  rootDirectory: string,
+  lookup: StyleBindings,
 ): string[] =>
-  [...originsOf(node, bindings, rootDirectory)].filter((input) => input !== wholeStyleProps).sort();
+  [...originsOf(node, bindings, lookup)].filter((input) => input !== wholeStyleProps).sort();
 
 const staticPropertyName = (
-  node: MorphNode,
-  rootDirectory: string,
-  seen = new Set<MorphNode>(),
+  node: ast.Node,
+  lookup: StyleBindings,
+  seen = new Set<ast.Node>(),
 ): string | undefined => {
   if (seen.has(node)) return undefined;
   seen.add(node);
-  if (MorphNode.isStringLiteral(node) || MorphNode.isNoSubstitutionTemplateLiteral(node))
-    return node.getLiteralText();
-  if (MorphNode.isTemplateExpression(node)) return node.getText().replace(/^`|`$/gu, "");
-  if (!MorphNode.isIdentifier(node)) return undefined;
-  const declaration = declarationsOf(node)[0];
-  return MorphNode.isVariableDeclaration(declaration) && declaration.getInitializer() !== undefined
-    ? staticPropertyName(declaration.getInitializerOrThrow(), rootDirectory, seen)
+  if (ast.isStringLiteral(node) || ast.isNoSubstitutionTemplateLiteral(node))
+    return node.text;
+  if (ast.isTemplateExpression(node)) return node.getText().replace(/^`|`$/gu, "");
+  if (!ast.isIdentifier(node)) return undefined;
+  const declaration = lookup.declarations(node)[0];
+  return declaration && ast.isVariableDeclaration(declaration) && declaration.initializer !== undefined
+    ? staticPropertyName(declaration.initializer, lookup, seen)
     : undefined;
 };
 

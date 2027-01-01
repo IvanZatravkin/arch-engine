@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { defineFactKey } from "../querying";
+import { defineFactKey, requireQuerySession } from "../querying";
 import { createSnapshot } from "../snapshot";
 
 import { collectArchitectureFacts } from "./runner";
@@ -13,7 +13,14 @@ describe("strict compatibility mode", () => {
       uncaptured: [{ kind: "file", path: "src/hidden.ts", reason: "not-selected" }],
     }), {
       compat: { strict: true }, layers: [], moduleKind: () => "production", rules: [() => []],
-      sourceGlobs: [], sourceRoots: [], queries: [{ key, collect: ({ files }) => [...files.listFiles()] }],
+      sourceGlobs: [], sourceRoots: [], queries: [{
+        key,
+        collect(context) {
+          expect(context.session).toBeUndefined();
+          expect(() => requireQuerySession(context)).toThrow("requires a configured TypeScript project");
+          return [...context.files.listFiles()];
+        },
+      }],
     });
     expect(model.facts.read(key)).toEqual(["src/hidden.ts"]);
   });

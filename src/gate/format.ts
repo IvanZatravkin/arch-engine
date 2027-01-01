@@ -7,22 +7,37 @@ const KINDS: readonly CoverageKind[] = ["modules", "declarations", "importEdges"
 
 /** Rows that need a look come first, so the limit cuts the healthy ones. */
 export const limitCensus = (census: Census, limit: number): Census => {
-  const rules = [...census.rules].sort((left, right) => FLAGS.indexOf(left.flag) - FLAGS.indexOf(right.flag));
+  const bySelector = new Map<string, (typeof census.coverage.byRule)[number][]>();
+  for (const entry of census.coverage.byRule) {
+    const bucket = bySelector.get(entry.selector);
+    if (bucket === undefined) bySelector.set(entry.selector, [entry]);
+    else bucket.push(entry);
+  }
+  const paired = census.rules
+    .map((rule) => ({ coverage: rule.scope === undefined ? undefined : bySelector.get(rule.id)?.shift(), rule }))
+    .sort((left, right) => FLAGS.indexOf(left.rule.flag) - FLAGS.indexOf(right.rule.flag));
+  const shown = paired.slice(0, limit);
+  const shownRules = shown.map(({ rule }) => rule);
+  const byRule = shown.flatMap(({ coverage }) => coverage === undefined ? [] : [coverage]);
+  const staleCount = census.baseline === undefined ? 0 : (census.baseline.staleCount ?? census.baseline.stale.length);
+  const shownStale = census.baseline === undefined ? [] : census.baseline.stale.slice(0, limit);
+  const shownFolders = census.coverage.folders.slice(0, limit);
+  const shownUncovered = census.coverage.uncovered.slice(0, limit);
+  const prior = census.truncated ?? {};
   const truncated = Object.fromEntries(Object.entries({
-    folders: census.coverage.folders.length - limit,
-    byRule: census.coverage.byRule.length - limit,
-    rules: rules.length - limit,
-    staleEntries: (census.baseline?.stale.length ?? 0) - limit,
-    uncovered: census.coverage.uncovered.length - limit,
+    ...prior,
+    byRule: (prior.byRule ?? 0) + (census.coverage.byRule.length - byRule.length),
+    folders: (prior.folders ?? 0) + (census.coverage.folders.length - shownFolders.length),
+    rules: (prior.rules ?? 0) + (paired.length - shownRules.length),
+    // staleCount already tracks the pre-limit total, so repeated calls must not add the difference again.
+    staleEntries: Math.max(prior.staleEntries ?? 0, staleCount - shownStale.length),
+    uncovered: (prior.uncovered ?? 0) + (census.coverage.uncovered.length - shownUncovered.length),
   }).filter(([, cutOff]) => cutOff > 0));
   return {
     ...census,
-    baseline: census.baseline === undefined ? undefined : { ...census.baseline, stale: census.baseline.stale.slice(0, limit) },
-    coverage: {
-      ...census.coverage, byRule: census.coverage.byRule.slice(0, limit),
-      folders: census.coverage.folders.slice(0, limit), uncovered: census.coverage.uncovered.slice(0, limit),
-    },
-    rules: rules.slice(0, limit),
+    baseline: census.baseline === undefined ? undefined : { ...census.baseline, staleCount, stale: shownStale },
+    coverage: { ...census.coverage, byRule, folders: shownFolders, uncovered: shownUncovered },
+    rules: shownRules,
     ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
   };
 };
@@ -42,8 +57,9 @@ const tally = (coverage: Coverage, kind: CoverageKind): string => {
 };
 
 export const formatCensus = (census: Census): string => {
+  const staleCount = census.baseline === undefined ? 0 : (census.baseline.staleCount ?? census.baseline.stale.length);
   const baseline = census.baseline === undefined ? ""
-    : `; baseline ${census.baseline.file}: ${String(census.baseline.entries)} entries, ${String(census.baseline.stale.length)} stale`;
+    : `; baseline ${census.baseline.file}: ${String(census.baseline.entries)} entries, ${String(staleCount)} stale`;
   const lines = [
     `Rules: ${String(census.summary.rules)} (${String(census.summary.gating)} gating, ${String(census.summary.unregistered)} unregistered)${baseline}`,
     ...table([

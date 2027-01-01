@@ -3,10 +3,11 @@ import path from "node:path";
 
 import { isAlias, isMap, isPair, isScalar, isSeq, LineCounter, parseAllDocuments } from "yaml";
 
-import { filesForPattern, globRegex, isExcludedDirectory } from "../core/source-globs";
+import { SOURCE_SELECTION_VERSION, filesForPattern } from "../core/source-globs";
 import { collectFactCatalog, defineFactKey, type FactQuery, type QueryContext } from "../querying";
 import type { SnapshotFileSystem } from "../snapshot";
 import { canonicalConfigKey } from "../engine/cache";
+import { universeOf } from "../engine/provider";
 import { idOf, type Entity, type Limit, type Location, type Relation } from "../engine/schema";
 import type { EngineProvider } from "../engine/open";
 import type { ProviderOutput } from "../engine/store";
@@ -33,18 +34,10 @@ export const yamlFactsKey = defineFactKey<YamlFileFacts>("yaml-paths");
 
 const defaultGlobs = ["**/*.yaml", "**/*.yml"];
 const excluded = ["dist", "target"];
-const collectorVersion = "u9-yaml-v1";
+const collectorVersion = "u9-yaml-v2";
 const contextFor = (files: SnapshotFileSystem, sourceModules: QueryContext["sourceModules"]): QueryContext => ({
-  files, layers: [], project: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
+  files, layers: [], session: undefined, rootDirectory: files.root, sourceModules, sourceRoots: ["."],
 });
-
-const universeOf = (files: SnapshotFileSystem, globs: readonly string[], skip: readonly string[]): string[] => {
-  const patterns = globs.map(globRegex);
-  return [...new Set([...files.listFiles(), ...files.provenance.limits.map(({ path: file }) => file)])]
-    .filter((file) => patterns.some((pattern) => pattern.test(file)) &&
-      !skip.some((directory) => file === directory || file.startsWith(`${directory}/`)) &&
-      !isExcludedDirectory(path.posix.dirname(file), skip)).sort();
-};
 
 const collectFile = (file: string, source: string): YamlFileFacts => {
   const lineCounter = new LineCounter();
@@ -119,7 +112,7 @@ const collectFile = (file: string, source: string): YamlFileFacts => {
     const moduleId = idOf("yaml", "module", file, "<module>", 1, 1);
     if (documents[0] !== undefined) walk(documents[0].contents, "", moduleId);
     const errors = documents.flatMap(({ errors: parseErrors }) => parseErrors.map((error) => error.message));
-    if (documents.length > 1) errors.push("multiple YAML documents are not collected beyond the first document");
+    if (documents.length > 1) unknownPaths.push({ detail: "multiple YAML documents are not collected beyond the first document" });
     return { declarations, errors, file, unknownPaths };
   } catch (error) {
     return { declarations: [], errors: [`YAML parser failed: ${(error as Error).message}`], file, unknownPaths: [] };
@@ -188,7 +181,7 @@ export const yaml = (options: YamlOptions = {}): EngineProvider => {
       return { catalog, factKeys: [yamlFactsKey], output: normalise(catalog.read(yamlFactsKey), universe) };
     },
     configKey: canonicalConfigKey({
-      excludedDirectories: skip, globs, name: "yaml", parser: YAML_PARSER_ASSET.version, version: collectorVersion,
+      excludedDirectories: skip, globs, name: "yaml", parser: YAML_PARSER_ASSET.version, selectionVersion: SOURCE_SELECTION_VERSION, version: collectorVersion,
     }),
     excludedDirectories: skip,
     name: "yaml",

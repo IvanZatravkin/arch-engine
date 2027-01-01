@@ -1,15 +1,14 @@
 /** Purpose: Collect the canonical source tree and compose its semantic queries. */
 import path from "node:path";
 
-import { Node, type SourceFile } from "ts-morph";
-
-import { collectClasses, collectExports, collectObjectMaps } from "./declarations";
 import { collectModuleObservations } from "./module-observations";
 import { collectReviewTree } from "./review-evidence";
-import { sourceModuleAst } from "./source-module-ast";
 import { canonicalPath } from "./source-resolution";
-import { collectCallLiterals } from "./call-literals";
 import { collectSymbolRelations } from "./symbol-relations";
+import { collectOrdinaryTree } from "./ts7-ordinary";
+import { bindSessionDeclarations, requireQuerySession } from "./ts7-session";
+import { selectedSource } from "./ts7-session-syntax";
+import { projectReviewTree } from "./ts7-session-tree";
 
 import {
   type FactQuery,
@@ -20,8 +19,6 @@ import {
   type SourceModuleFact,
   type SourceModuleInput,
   type SourceTreeFacts,
-  type SymbolDeclarationRef,
-  requireQueryProject,
 } from "./index";
 
 export type SourceModuleKind =
@@ -68,28 +65,17 @@ export const sourceModuleFact = (
   };
 };
 
-const collectModules = <T extends SourceModuleInput>(
-  context: QueryContext,
-  collect: (input: SourceModuleInput, absolutePath: string, source: SourceFile) => T,
-) => {
-  const project = requireQueryProject(context);
-  const sourceFiles = new Map<string, SourceFile>();
-  const modules = context.sourceModules.map((input) => {
-    const absolutePath = canonicalPath(context.files, path.join(context.rootDirectory, input.filePath));
-    const sourceFile = project.getSourceFile(absolutePath);
-    if (sourceFile === undefined) throw new Error(`Checked source is not loaded: ${input.filePath}`);
-    sourceFiles.set(absolutePath, sourceFile);
-    return collect(input, absolutePath, sourceFile);
-  });
-  return {
-    modules: modules.sort((left, right) => left.filePath.localeCompare(right.filePath)),
-    sourceFiles,
-  };
-};
+const orderedInputs = (context: QueryContext) =>
+  context.sourceModules.map((input) => ({
+    ...input, absolutePath: canonicalPath(context.files, context.files.absolute(input.filePath)),
+  })).sort((left, right) => left.filePath.localeCompare(right.filePath));
 
-/** The import graph needs registered sources but no declaration or export analysis. */
+/** The import graph needs selected sources but no declaration or export analysis. */
 export const collectImportTree = (context: QueryContext) => {
-  const { modules, sourceFiles } = collectModules(context, (input, absolutePath) => ({ ...input, absolutePath }));
+  const session = requireQuerySession(context);
+  const modules = orderedInputs(context);
+  const sourceFiles = new Map(modules.map(({ absolutePath, filePath }) =>
+    [absolutePath, selectedSource(session, filePath)] as const));
   const { consumers, externalImports, inputErrors, unresolvedImports } = collectModuleObservations(context, modules, sourceFiles);
   return { modules, consumers, externalImports, inputErrors, unresolvedImports };
 };
@@ -148,41 +134,38 @@ const wantsReviewEvidence = (context: ReviewQueryContext): boolean =>
 
 /** Collects canonical module, declaration, edge, and optional review facts from a query context. */
 export const collectSourceTree = (context: QueryContext): ReviewSourceTree => {
-  const relationOwners = context.includeSymbolRelations ? new Map<Node, SymbolDeclarationRef>() : undefined;
-  const { modules, sourceFiles } = collectModules(context, (input, absolutePath, source) =>
-    sourceModuleFact(context, input, absolutePath, sourceModuleAst(source, input.filePath, context, relationOwners)));
-  const semantic = collectClasses(context, modules, sourceFiles);
-  const reviewTree = wantsReviewEvidence(context) ? collectReviewTree(context, modules, sourceFiles) : undefined;
-  const moduleFacts = reviewTree ?? collectModuleObservations(context, modules, sourceFiles);
+  const session = requireQuerySession(context);
+  const inputs = orderedInputs(context).map((input) => sourceModuleFact(context, input, input.absolutePath, {
+    declarations: [], exportedDeclarations: [], passThrough: false,
+  }));
+  if (wantsReviewEvidence(context)) {
+    const review = collectReviewTree(context, inputs);
+    bindSessionDeclarations(session, review.declarationAt);
+    const projected = projectReviewTree(context, session, inputs, review);
+    return {
+      ...projected,
+      directories: collectDirectories(context, projected.modules),
+      consumers: review.consumers,
+      unresolvedImports: review.unresolvedImports,
+      ...(review.externalImports.length === 0 ? {} : { externalImports: review.externalImports }),
+      ...(review.inputErrors.length === 0 ? {} : { inputErrors: review.inputErrors }),
+      typescriptEvidence: review.typescriptEvidence,
+    };
+  }
+  const { modules, classes, exports: exportedFacts, inheritance, objectMaps, sourceFiles, relationOwners } =
+    collectOrdinaryTree(context, session, inputs);
+  const { consumers, externalImports, inputErrors, unresolvedImports } = collectModuleObservations(context, modules, sourceFiles);
   return {
-    classes: semantic.classes,
-    consumers: moduleFacts.consumers,
+    classes, consumers,
     declarations: modules.flatMap(({ ast }) => ast.declarations),
     directories: collectDirectories(context, modules),
-    exports: collectExports(context, modules, sourceFiles),
-    ...(moduleFacts.externalImports.length === 0 ? {} : { externalImports: moduleFacts.externalImports }),
-    inheritance: semantic.inheritance,
-    ...(moduleFacts.inputErrors.length === 0 ? {} : { inputErrors: moduleFacts.inputErrors }),
-    modules,
-    objectMaps: collectObjectMaps(context, modules, sourceFiles),
-    ...(reviewTree !== undefined ? { typescriptEvidence: reviewTree.typescriptEvidence } : {}),
-    ...(relationOwners !== undefined
-      ? {
-          symbolRelations: collectSymbolRelations(
-            sourceFiles.values(),
-            canonicalPath(context.files, context.rootDirectory),
-            relationOwners,
-            context.includeEndPositions,
-          ),
-          callLiterals: collectCallLiterals(
-            sourceFiles.values(),
-            canonicalPath(context.files, context.rootDirectory),
-            relationOwners,
-            context.includeEndPositions,
-          ),
-        }
-      : {}),
-    unresolvedImports: moduleFacts.unresolvedImports,
+    exports: exportedFacts,
+    ...(externalImports.length === 0 ? {} : { externalImports }),
+    inheritance,
+    ...(inputErrors.length === 0 ? {} : { inputErrors }),
+    modules, objectMaps,
+    ...(relationOwners ? collectSymbolRelations(session, sourceFiles.values(), relationOwners, context.includeEndPositions) : {}),
+    unresolvedImports,
   };
 };
 

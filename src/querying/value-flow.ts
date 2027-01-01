@@ -1,22 +1,27 @@
 /** Purpose: Trace configured call-result members through local values to syntax consumers. */
-import { Node as MorphNode, SyntaxKind, type SourceFile } from "ts-morph";
+import * as ast from "typescript7/ast";
 
+import { defineFactKey, isRuntimeModule, requireQuerySession, type FactQuery, type QueryContext } from "./index";
+import { legacyPosition } from "./legacy-position";
+import type { QuerySession } from "./ts7-session";
+import { isChecked, selectedSource } from "./ts7-session-syntax";
 import {
   comesFromPackageExport,
   identitiesOf,
+  primeSymbols,
   projectPath,
   type PackageExportSelector,
   type SymbolIdentity,
-} from "./symbols";
+} from "./ts7-symbols";
 import {
+  collectSourceNodes,
+  createValueBindings,
   objectProperties,
   propagateValueBindings,
+  propertyName,
   valueOrigins,
   type MutableMemberOrigins,
-  type ValueBindings,
 } from "./value-flow-bindings";
-
-import { defineFactKey, isRuntimeModule, requireQueryProject, type FactQuery, type QueryContext } from "./index";
 
 interface CallResultSelector {
   readonly members: readonly string[];
@@ -53,21 +58,27 @@ const addConsumption = (
 };
 
 const collectSourceFlows = (
-  source: SourceFile,
+  source: ast.SourceFile,
+  session: QuerySession,
   context: QueryContext,
   config: ValueFlowQueryConfig,
 ): CallResultFlowFact[] => {
-  const filePath = projectPath(source, context.rootDirectory);
+  const { calls: callNodes, elements, identifiers, properties, shorthands, variables } =
+    collectSourceNodes(source);
+  if (callNodes.length === 0) return [];
+  primeSymbols(session, callNodes.map(({ expression }) => expression));
+  const filePath = projectPath(source, context.rootDirectory, session);
   const facts = new Map<string, CallResultFlowFact & { consumptions: ValueConsumptionFact[] }>();
   const calls = new Map<number, MutableMemberOrigins>();
-  for (const call of source.getDescendantsOfKind(SyntaxKind.CallExpression))
+  for (const call of callNodes)
     config.calls.forEach((selector, selectorIndex) => {
-      if (!comesFromPackageExport(call.getExpression(), selector.origin)) return;
-      const members = calls.get(call.getStart()) ?? new Map<string, Set<string>>();
+      if (!comesFromPackageExport(session, call.expression, selector.origin)) return;
+      const start = call.getStart(source);
+      const members = calls.get(start) ?? new Map<string, Set<string>>();
       for (const member of selector.members) {
-        const key = `${String(call.getStart())}:${String(selectorIndex)}:${member}`;
+        const key = `${String(start)}:${String(selectorIndex)}:${member}`;
         facts.set(key, {
-          call: { filePath, line: call.getStartLineNumber() },
+          call: { filePath, line: legacyPosition(call).line },
           consumptions: [],
           member,
           origin: selector.origin,
@@ -76,52 +87,53 @@ const collectSourceFlows = (
         origins.add(key);
         members.set(member, origins);
       }
-      calls.set(call.getStart(), members);
+      calls.set(start, members);
     });
-  const bindings: ValueBindings = { objects: new Map(), values: new Map() };
-  propagateValueBindings(source, bindings, calls);
-  for (const property of source.getDescendantsOfKind(SyntaxKind.PropertyAssignment))
-    addConsumption(facts, valueOrigins(property.getInitializer(), bindings, calls), {
+  if (calls.size === 0) return [];
+  const bindings = createValueBindings(session, source, identifiers, shorthands);
+  propagateValueBindings(variables, bindings, calls);
+  for (const property of properties) {
+    const expression = ast.isShorthandPropertyAssignment(property)
+      ? property.name
+      : property.initializer;
+    addConsumption(facts, valueOrigins(expression, bindings, calls), {
       filePath,
       kind: "object-property",
-      line: property.getStartLineNumber(),
-      name: property.getName().replace(/^['"]|['"]$/gu, ""),
+      line: legacyPosition(property).line,
+      name: propertyName(property),
       target: [],
     });
-  const elements = [
-    ...source.getDescendantsOfKind(SyntaxKind.JsxOpeningElement),
-    ...source.getDescendantsOfKind(SyntaxKind.JsxSelfClosingElement),
-  ].sort((left, right) => left.getStart() - right.getStart());
+  }
+  elements.sort((left, right) => left.getStart(source) - right.getStart(source));
+  if (elements.length > 0) primeSymbols(session, elements.map(({ tagName }) => tagName));
   for (const element of elements) {
-    const target = identitiesOf(element.getTagNameNode(), context.rootDirectory);
-    for (const attribute of element.getAttributes()) {
-      const initializer = MorphNode.isJsxAttribute(attribute)
-        ? attribute.getInitializer()
-        : undefined;
-      const expression = MorphNode.isJsxSpreadAttribute(attribute)
-        ? attribute.getExpression()
-        : MorphNode.isJsxExpression(initializer)
-          ? initializer.getExpression()
+    const target = identitiesOf(session, element.tagName, context.rootDirectory);
+    for (const attribute of element.attributes.properties) {
+      const initializer = ast.isJsxAttribute(attribute) ? attribute.initializer : undefined;
+      const expression = ast.isJsxSpreadAttribute(attribute)
+        ? attribute.expression
+        : initializer && ast.isJsxExpression(initializer)
+          ? initializer.expression
           : undefined;
-      const properties = expression === undefined
+      const props = expression === undefined
         ? []
         : objectProperties(expression, bindings, calls);
-      if (MorphNode.isJsxSpreadAttribute(attribute)) {
-        for (const property of properties)
+      if (ast.isJsxSpreadAttribute(attribute)) {
+        for (const property of props)
           addConsumption(facts, property.origins, {
-            filePath, kind: "jsx-attribute", line: attribute.getStartLineNumber(), name: property.name, target,
+            filePath, kind: "jsx-attribute", line: legacyPosition(attribute).line, name: property.name, target,
           });
         continue;
       }
-      if (!MorphNode.isJsxAttribute(attribute)) continue;
-      const name = attribute.getNameNode().getText();
+      if (!ast.isJsxAttribute(attribute)) continue;
+      const name = attribute.name.getText();
       addConsumption(facts, valueOrigins(expression, bindings, calls), {
-        filePath, kind: "jsx-attribute", line: attribute.getStartLineNumber(), name, target,
+        filePath, kind: "jsx-attribute", line: legacyPosition(attribute).line, name, target,
       });
       if (config.styleAttributes?.includes(name) === true)
-        for (const property of properties)
+        for (const property of props)
           addConsumption(facts, property.origins, {
-            filePath, kind: "style-property", line: attribute.getStartLineNumber(), name: property.name, target,
+            filePath, kind: "style-property", line: legacyPosition(attribute).line, name: property.name, target,
           });
     }
   }
@@ -143,12 +155,15 @@ const createValueFlowQuery = (config: ValueFlowQueryConfig): FactQuery<CallResul
   return {
     key,
     collect: (context) => {
+      const session = requireQuerySession(context);
       const production = new Set(context.sourceModules
         .filter(({ kind }) => isRuntimeModule(kind)).map(({ filePath }) => filePath));
-      return requireQueryProject(context).getSourceFiles().flatMap((source) =>
-        production.has(projectPath(source, context.rootDirectory))
-          ? collectSourceFlows(source, context, config)
-          : []);
+      return [...production].flatMap((filePath) => {
+        if (!/\.[cm]?[jt]sx?$/iu.test(filePath)) return [];
+        const source = selectedSource(session, filePath);
+        if (!isChecked(session, source)) return [];
+        return collectSourceFlows(source, session, context, config);
+      });
     },
   };
 };

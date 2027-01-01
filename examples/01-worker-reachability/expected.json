@@ -1,6 +1,6 @@
 {
   "transitiveViolation": {
-    "flag": "ok",
+    "flag": "new-findings",
     "population": 1,
     "minPopulation": 1,
     "incomplete": {

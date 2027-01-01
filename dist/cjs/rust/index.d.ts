@@ -12,7 +12,7 @@ export type { RustArchitectureDeclarationKind, RustArchitectureMember, RustIniti
 export type { RustCrateRootKind, RustUseResolution, RustUseSiteFact } from "../querying/source-tree-facts";
 export type { RustCallResolutionFact } from "./call-resolution";
 export { type RustStringLiteralFact, type RustSyntaxFact, type RustTestModuleFact } from "./facts";
-export { type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
+export { cachedRustParser, type RustParser, type RustSyntaxNode, type RustSyntaxTree } from "./syntax";
 /** Key of the facts read by `createRustSyntaxQuery`. */
 export declare const rustSyntaxFactsKey: import("../querying").FactKey<RustSyntaxFact>;
 export declare const collectRustParseLimits: (parser: RustParser, context: import("../querying").QueryContext) => readonly {

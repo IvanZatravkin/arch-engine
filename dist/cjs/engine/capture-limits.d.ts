@@ -1,7 +1,7 @@
 import type { Limit } from "./schema";
 import type { Step } from "./steps";
 import type { Store } from "./store";
-export declare const couldContainMatchingSource: (store: Store, directory: string, provider: string, matches: (file: string) => boolean, queryGlob?: string | readonly string[]) => boolean;
+export declare const couldContainMatchingSource: (store: Store, directory: string, provider: string, _matches: (file: string) => boolean, queryGlob?: string | readonly string[]) => boolean;
 export declare const providerCouldMatchGlob: (store: Store, provider: string, glob: string) => boolean;
 export interface FilesStepFilter {
     readonly globs?: readonly string[];

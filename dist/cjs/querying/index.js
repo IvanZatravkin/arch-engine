@@ -1,15 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.semanticSyntax = exports.semanticFingerprint = exports.printNode = exports.packageSurfaceFactsKey = exports.packageSurfaceExtension = exports.createPackageSurfaceQuery = exports.createValueFlowQuery = exports.sourceTreeQuery = exports.publicModulePaths = exports.isRuntimeModule = exports.consumersOf = exports.styleProvenanceExtension = exports.stylePropertySignature = exports.styleCapabilitySignature = exports.createStyleQuery = exports.parseDiagnostic = exports.diagnosticMessage = exports.diagnosticError = exports.blankQueryIdError = exports.snapshotFileSystemHost = exports.resolveConsumerTarget = exports.declaredPackageNames = exports.canonicalPath = exports.isRepositoryFilePath = exports.RepositoryFileMetrics = exports.createRepositoryTreeQuery = exports.repositoryFiles = exports.createRepositoryFileQuery = exports.registerQuerySources = exports.loadQueryProject = exports.createJsxQuery = exports.createCodebaseModel = exports.CodebaseModel = exports.collectFactCatalog = exports.sourceTreeFactsKey = exports.requireQueryProject = exports.defineFactKey = void 0;
+exports.semanticSyntax = exports.semanticFingerprint = exports.printNode = exports.packageSurfaceFactsKey = exports.packageSurfaceExtension = exports.createPackageSurfaceQuery = exports.createValueFlowQuery = exports.sourceTreeQuery = exports.publicModulePaths = exports.isRuntimeModule = exports.consumersOf = exports.styleProvenanceExtension = exports.stylePropertySignature = exports.styleCapabilitySignature = exports.createStyleQuery = exports.parseDiagnostic = exports.diagnosticMessage = exports.diagnosticError = exports.blankQueryIdError = exports.resolveConsumerTarget = exports.declaredPackageNames = exports.canonicalPath = exports.isRepositoryFilePath = exports.RepositoryFileMetrics = exports.createRepositoryTreeQuery = exports.repositoryFiles = exports.createRepositoryFileQuery = exports.createJsxQuery = exports.createCodebaseModel = exports.CodebaseModel = exports.collectFactCatalog = exports.sourceTreeFactsKey = exports.requireQuerySession = exports.queryingContractVersion = exports.defineFactKey = void 0;
 const defineFactKey = (id) => ({ id });
 exports.defineFactKey = defineFactKey;
-/** Require compiler access in a typed query; tree-only runs deliberately have no Project. */
-const requireQueryProject = (context) => {
-    if (context.project === undefined)
-        throw new Error("Typed fact query requires a configured TypeScript project.");
-    return context.project;
-};
-exports.requireQueryProject = requireQueryProject;
+exports.queryingContractVersion = 2;
+var ts7_session_1 = require("./ts7-session");
+Object.defineProperty(exports, "requireQuerySession", { enumerable: true, get: function () { return ts7_session_1.requireQuerySession; } });
 exports.sourceTreeFactsKey = (0, exports.defineFactKey)("source-tree");
 const collectFactCatalog = (context, queries) => {
     const ids = new Set();
@@ -33,9 +29,6 @@ Object.defineProperty(exports, "CodebaseModel", { enumerable: true, get: functio
 Object.defineProperty(exports, "createCodebaseModel", { enumerable: true, get: function () { return model_1.createCodebaseModel; } });
 var jsx_1 = require("./jsx");
 Object.defineProperty(exports, "createJsxQuery", { enumerable: true, get: function () { return jsx_1.createJsxQuery; } });
-var project_1 = require("./project");
-Object.defineProperty(exports, "loadQueryProject", { enumerable: true, get: function () { return project_1.loadQueryProject; } });
-Object.defineProperty(exports, "registerQuerySources", { enumerable: true, get: function () { return project_1.registerQuerySources; } });
 var repository_files_1 = require("./repository-files");
 Object.defineProperty(exports, "createRepositoryFileQuery", { enumerable: true, get: function () { return repository_files_1.createRepositoryFileQuery; } });
 Object.defineProperty(exports, "repositoryFiles", { enumerable: true, get: function () { return repository_files_1.repositoryFiles; } });
@@ -49,8 +42,6 @@ var source_resolution_1 = require("./source-resolution");
 Object.defineProperty(exports, "canonicalPath", { enumerable: true, get: function () { return source_resolution_1.canonicalPath; } });
 Object.defineProperty(exports, "declaredPackageNames", { enumerable: true, get: function () { return source_resolution_1.declaredPackageNames; } });
 Object.defineProperty(exports, "resolveConsumerTarget", { enumerable: true, get: function () { return source_resolution_1.resolveConsumerTarget; } });
-var snapshot_host_1 = require("./snapshot-host");
-Object.defineProperty(exports, "snapshotFileSystemHost", { enumerable: true, get: function () { return snapshot_host_1.snapshotFileSystemHost; } });
 var diagnostic_1 = require("./diagnostic");
 Object.defineProperty(exports, "blankQueryIdError", { enumerable: true, get: function () { return diagnostic_1.blankQueryIdError; } });
 Object.defineProperty(exports, "diagnosticError", { enumerable: true, get: function () { return diagnostic_1.diagnosticError; } });

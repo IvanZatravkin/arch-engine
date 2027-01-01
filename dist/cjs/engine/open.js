@@ -14,8 +14,9 @@ Object.defineProperty(exports, "isProviderSource", { enumerable: true, get: func
 Object.defineProperty(exports, "providerGlobs", { enumerable: true, get: function () { return provider_2.providerGlobs; } });
 var rust_provider_1 = require("./rust-provider");
 Object.defineProperty(exports, "rust", { enumerable: true, get: function () { return rust_provider_1.rust; } });
-var typescript_1 = require("./typescript");
-Object.defineProperty(exports, "typescript", { enumerable: true, get: function () { return typescript_1.typescript; } });
+const typescript_1 = require("./typescript");
+var typescript_2 = require("./typescript");
+Object.defineProperty(exports, "typescript", { enumerable: true, get: function () { return typescript_2.typescript; } });
 const query_1 = require("./query");
 /** Thrown by a provider that cannot start, such as Rust without its parser; recorded as `not-collected`. */
 class ProviderUnavailable extends Error {
@@ -56,6 +57,8 @@ exports.engineOver = engineOver;
 const openEngine = (input, options) => {
     const files = input instanceof filesystem_1.SnapshotFileSystem ? input
         : new filesystem_1.SnapshotFileSystem(input, options.dependencyTypes === "installed" ? (0, dependency_types_1.installedDependencyTypes)() : undefined);
+    for (const provider of options.providers)
+        (0, typescript_1.validateScope)(provider, files);
     const { evidence, revision } = files.snapshot;
     if (options.providers.length === 0 && evidence?.history === undefined && evidence?.profile === undefined) {
         throw new errors_1.QueryError("invalid-step", "openEngine needs at least one provider.");
@@ -83,10 +86,12 @@ const openEngine = (input, options) => {
             if (factKeys === undefined || catalog.uncapturedSources !== undefined)
                 payloadCacheable = false;
             catalogs.push(catalog);
-            const entries = (factKeys ?? []).filter((key) => catalog.has(key)).map((key) => [key.id, catalog.read(key)]);
-            if (!entries.every(([, values]) => values.every((value) => (0, store_cache_1.isJsonValue)(value))))
-                payloadCacheable = false;
-            catalogEntries.push(entries);
+            if (cacheKey !== undefined && payloadCacheable) {
+                const entries = (factKeys ?? []).filter((key) => catalog.has(key)).map((key) => [key.id, catalog.read(key)]);
+                if (!entries.every(([, values]) => values.every((value) => (0, store_cache_1.isJsonValue)(value))))
+                    payloadCacheable = false;
+                catalogEntries.push(entries);
+            }
             return {
                 ...output,
                 sourceGlobs: provider.sourceGlobs ?? provider_1.providerGlobs[provider.name],
@@ -96,6 +101,8 @@ const openEngine = (input, options) => {
         catch (error) {
             if (provider.fatalOnError && !(error instanceof ProviderUnavailable))
                 throw error;
+            if ((0, typescript_1.isScoped)(provider))
+                payloadCacheable = false;
             // A provider that cannot collect leaves its families uncollected, so queries into it say not-collected rather than zero.
             const kind = error instanceof ProviderUnavailable ? "not-collected" : "parse-error";
             return {

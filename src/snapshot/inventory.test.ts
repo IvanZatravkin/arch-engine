@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 
-import { captureDirectory, captureGit } from "./index";
+import { SnapshotFileSystem, captureDirectory, captureGit, snapshotLimits } from "./index";
 
 const roots: string[] = [];
 const temporaryRoot = (): string => {
@@ -92,5 +92,25 @@ describe("large skipped inventories", () => {
     expect(snapshot.directories).toContain("empty");
     expect(snapshot.uncaptured).toContainEqual({ kind: "file", path: "src/real.ts", reason: "not-selected", size: 22 });
     expect(snapshot.uncaptured).toContainEqual({ kind: "directory", path: "vendor/sub", reason: "nested-repository" });
+  });
+
+  it("keeps unselected registry source files and wesl.toml as snapshot limits while omitting excluded assets", () => {
+    const root = temporaryRoot();
+    fs.mkdirSync(path.join(root, "src"));
+    fs.mkdirSync(path.join(root, "pkg"));
+    fs.mkdirSync(path.join(root, "assets"));
+    fs.writeFileSync(path.join(root, "src/main.ts"), "export const main = 1;");
+    fs.writeFileSync(path.join(root, "worker.rb"), "def run; end\n");
+    fs.writeFileSync(path.join(root, "pkg/wesl.toml"), "root = \"shaders\"\n");
+    fs.writeFileSync(path.join(root, "assets/sprite.png"), "png");
+
+    const snapshot = captureDirectory(root, "fixture");
+
+    expect(Object.keys(snapshot.files)).toEqual(["src/main.ts"]);
+    expect(snapshotLimits(snapshot).map(({ path: entry, reason }) => [entry, reason]).sort()).toEqual([
+      ["pkg/wesl.toml", "not-selected"],
+      ["worker.rb", "not-selected"],
+    ]);
+    expect(new SnapshotFileSystem(snapshot).provenance.limits).toEqual(snapshotLimits(snapshot));
   });
 });

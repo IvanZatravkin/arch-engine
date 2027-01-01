@@ -5,7 +5,7 @@ import type { ConsumerRelationKind, Entity, Relation, RelationKind } from "./sch
 import type { SitesArg, Step } from "./steps";
 import type { Store } from "./store";
 
-export const TARGETS: readonly RelationKind[] = ["calls", "constructs", "references", "type-references"];
+export const TARGETS: readonly RelationKind[] = ["calls", "constructs", "jsx", "references", "type-references"];
 export const IMPORTS: readonly RelationKind[] = ["imports", "re-exports"];
 export const EXTENSION_RELATIONS: ReadonlySet<string> = new Set(["extension-link", "exposes", "entry-module", "style-origin"]);
 export const IMPORT_SITE_KINDS = new Set(["import", "use"]);
@@ -27,8 +27,17 @@ export const ordered = (entities: Iterable<Entity>): Entity[] => {
     left.location.column - right.location.column || left.id.localeCompare(right.id));
 };
 
-export const ofKind = (store: Store, input: readonly Entity[] | undefined, kind: Entity["kind"]): readonly Entity[] =>
-  input === undefined ? store.ofKind(kind) : store.descendants(input).filter((entity) => entity.kind === kind);
+export const ofKind = (store: Store, input: readonly Entity[] | undefined, kind: Entity["kind"]): readonly Entity[] => {
+  if (input === undefined) return store.ofKind(kind);
+  const isGoModule = ({ kind: entityKind, provider }: Entity): boolean => entityKind === "module" && provider === "go";
+  const goModules = input.filter(isGoModule);
+  const goFiles = new Set(goModules.map(({ location }) => location.file));
+  const descendants = store.descendants(input.filter((entity) => !isGoModule(entity)))
+    .filter((entity) => entity.kind === kind);
+  const physicalGoFacts = goFiles.size === 0 ? [] : store.ofKind(kind).filter(({ provider, location }) =>
+    provider === "go" && goFiles.has(location.file));
+  return [...descendants, ...physicalGoFacts];
+};
 
 export const modulesOf = (store: Store, input: readonly Entity[]): Entity[] =>
   input.flatMap((entity) => store.moduleOf(entity) ?? []);
@@ -50,6 +59,18 @@ export const importFilter = (relations: readonly Relation[], typeOnly: boolean |
   relations.filter(({ attrs, external: isExternal }) =>
     (typeOnly === undefined || (attrs?.typeOnly === true) === typeOnly) && (isExternal === true) === (external === true));
 
+// Python imports originate at sites, including imports inside functions. Only file traversal projects them to modules.
+const moduleEdges = (store: Store, module: Entity, reverse: boolean): readonly Relation[] => {
+  if (reverse) return store.incoming(module.id, IMPORTS);
+  if (module.provider !== "python") return store.outgoing(module.id, IMPORTS);
+  return importRelationsForSites(store, store.descendants([module]).filter(({ kind, subkind }) => kind === "site" && subkind === "import"));
+};
+
+const importEnd = (store: Store, edge: Relation, reverse: boolean): Entity | undefined => {
+  const entity = store.get(reverse ? edge.from : edge.to ?? "");
+  return reverse && entity?.kind === "site" ? store.moduleOf(entity) : entity;
+};
+
 export const follow = (
   store: Store,
   modules: readonly Entity[],
@@ -58,8 +79,8 @@ export const follow = (
   external: boolean | undefined,
 ): Entity[] =>
   modules.flatMap((module) => {
-    const edges = importFilter(reverse ? store.incoming(module.id, IMPORTS) : store.outgoing(module.id, IMPORTS), typeOnly, external);
-    return edges.flatMap((edge) => store.get(reverse ? edge.from : edge.to ?? "") ?? []);
+    const edges = importFilter(moduleEdges(store, module, reverse), typeOnly, external);
+    return edges.flatMap((edge) => importEnd(store, edge, reverse) ?? []);
   });
 
 export const reachable = (store: Store, start: readonly Entity[], typeOnly: boolean | undefined, external: boolean | undefined): Entity[] => {
@@ -94,8 +115,8 @@ export const targetsOf = (store: Store, site: Entity, target: { readonly name?: 
 export const walked = (store: Store, step: Step, input: readonly Entity[], output: readonly Entity[]): Relation[] => {
   const ends = new Set(output.map(({ id }) => id));
   const between = (modules: readonly Entity[], reverse: boolean, typeOnly: boolean | undefined, external: boolean | undefined): Relation[] =>
-    modules.flatMap(({ id }) => importFilter(reverse ? store.incoming(id, IMPORTS) : store.outgoing(id, IMPORTS), typeOnly, external))
-      .filter(({ from, to }) => ends.has(reverse ? from : to ?? ""));
+    modules.flatMap((module) => importFilter(moduleEdges(store, module, reverse), typeOnly, external))
+      .filter((edge) => ends.has(importEnd(store, edge, reverse)?.id ?? ""));
   switch (step[0]) {
     case "imports": return [
       ...between(modulesOf(store, input.filter(({ kind, subkind }) => kind !== "site" || !IMPORT_SITE_KINDS.has(subkind))), false, step[1]?.typeOnly, step[1]?.external),

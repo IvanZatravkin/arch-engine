@@ -1,61 +1,89 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inspectExportSurface = void 0;
 /** Purpose: Resolve effective exports across local modules, including star conflicts and cycles. */
-const node_path_1 = __importDefault(require("node:path"));
-const ts_morph_1 = require("ts-morph");
-const relative = (value) => value.replaceAll("\\", "/");
-const symbolIdentity = (node, name, rootDirectory) => {
-    const source = node.getSourceFile();
-    return `${relative(node_path_1.default.relative(rootDirectory, source.getFilePath()))}:${node.getSymbol()?.getName() ?? name}`;
-};
+const ts = __importStar(require("typescript7/ast"));
+const declarations_1 = require("../ts7-evidence/declarations");
 const explicitExportNames = (source) => {
     const names = new Set();
-    for (const declaration of source.getExportDeclarations()) {
-        const namespace = declaration.getNamespaceExport();
-        if (namespace !== undefined)
-            names.add(namespace.getName());
-        for (const specifier of declaration.getNamedExports())
-            names.add(specifier.getAliasNode()?.getText() ?? specifier.getName());
-    }
-    for (const statement of source.compilerNode.statements) {
-        const modifiers = ts_morph_1.ts.canHaveModifiers(statement) ? ts_morph_1.ts.getModifiers(statement) ?? [] : [];
-        if (!modifiers.some(({ kind }) => kind === ts_morph_1.ts.SyntaxKind.ExportKeyword))
+    for (const statement of source.statements) {
+        if (ts.isExportAssignment(statement) && !statement.isExportEquals)
+            names.add("default");
+        if (ts.isExportDeclaration(statement)) {
+            const clause = statement.exportClause;
+            if (clause && ts.isNamespaceExport(clause))
+                names.add(clause.name.text);
+            else if (clause)
+                for (const item of clause.elements)
+                    names.add(item.name.text);
+        }
+        const modifiers = statement.getModifiers() ?? [];
+        if (!modifiers.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword))
             continue;
-        if (modifiers.some(({ kind }) => kind === ts_morph_1.ts.SyntaxKind.DefaultKeyword)) {
+        if (modifiers.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword)) {
             names.add("default");
             continue;
         }
-        if (ts_morph_1.ts.isVariableStatement(statement)) {
+        if (ts.isVariableStatement(statement)) {
             for (const declaration of statement.declarationList.declarations) {
                 const addBinding = (name) => {
-                    if (ts_morph_1.ts.isIdentifier(name))
+                    if (ts.isIdentifier(name))
                         names.add(name.text);
                     else
                         for (const element of name.elements) {
-                            if (!ts_morph_1.ts.isOmittedExpression(element))
+                            if (element.name)
                                 addBinding(element.name);
                         }
                 };
                 addBinding(declaration.name);
             }
         }
-        else if (ts_morph_1.ts.isFunctionDeclaration(statement) || ts_morph_1.ts.isClassDeclaration(statement) || ts_morph_1.ts.isInterfaceDeclaration(statement) ||
-            ts_morph_1.ts.isTypeAliasDeclaration(statement) || ts_morph_1.ts.isEnumDeclaration(statement) || ts_morph_1.ts.isModuleDeclaration(statement)) {
-            if (statement.name !== undefined && ts_morph_1.ts.isIdentifier(statement.name))
+        else if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement) ||
+            ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement)) {
+            if (statement.name !== undefined && ts.isIdentifier(statement.name))
                 names.add(statement.name.text);
         }
     }
     return names;
 };
-const addCandidates = (into, name, nodes, rootDirectory) => {
+const addCandidates = (into, name, nodes, bindings) => {
     const candidates = into.get(name) ?? new Map();
     let changed = !into.has(name);
     for (const node of nodes) {
-        const identity = symbolIdentity(node, name, rootDirectory);
+        const identity = `${bindings.file(node.getSourceFile())}:${(0, declarations_1.nameOf)(node) ?? name}`;
         const declarations = candidates.get(identity) ?? [];
         if (!declarations.includes(node)) {
             declarations.push(node);
@@ -66,65 +94,62 @@ const addCandidates = (into, name, nodes, rootDirectory) => {
     into.set(name, candidates);
     return changed;
 };
-const checkerExports = (source, rootDirectory) => {
+const checkerExports = (source, bindings) => {
     const exports = new Map();
-    for (const [name, nodes] of source.getExportedDeclarations())
-        addCandidates(exports, name, nodes, rootDirectory);
+    for (const [name, nodes] of bindings.declarations(source))
+        addCandidates(exports, name, nodes, bindings);
     return exports;
 };
-const hasValueShadow = (candidates) => candidates !== undefined && [...candidates.values()].flat().some((node) => !ts_morph_1.Node.isSourceFile(node));
-const inspectExportSurface = (entry, rootDirectory) => {
+const hasValueShadow = (candidates) => candidates !== undefined && [...candidates.values()].flat().some((node) => !ts.isSourceFile(node));
+const inspectExportSurface = (entry, bindings) => {
     const files = new Set();
     const issues = new Set();
     const modules = new Map();
     const visit = (source) => {
         if (modules.has(source))
             return;
-        const filePath = relative(node_path_1.default.relative(rootDirectory, source.getFilePath()));
+        const filePath = bindings.file(source);
         files.add(filePath);
-        if (source.compilerNode.statements.some((statement) => ts_morph_1.ts.isExportAssignment(statement) && statement.isExportEquals))
+        if (source.statements.some((statement) => ts.isExportAssignment(statement) && statement.isExportEquals))
             issues.add(`${filePath} uses unsupported export =`);
         const module = { explicit: explicitExportNames(source), named: [], namespaces: [], stars: [], unresolvedStars: [], exports: new Map(), ambiguous: new Set() };
         modules.set(source, module);
-        for (const declaration of source.getExportDeclarations()) {
-            const specifier = declaration.getModuleSpecifierValue();
-            if (specifier === undefined)
+        for (const declaration of source.statements) {
+            if (!ts.isExportDeclaration(declaration) || !declaration.moduleSpecifier ||
+                !ts.isStringLiteralLikeNode(declaration.moduleSpecifier))
                 continue;
-            const target = declaration.getModuleSpecifierSourceFile();
-            const named = declaration.getNamedExports();
+            const specifier = declaration.moduleSpecifier.text;
+            const target = bindings.target(declaration);
+            const clause = declaration.exportClause;
             if (target === undefined) {
                 // Named and namespace forms are reported by the name they expose; a bare star has none.
-                if (named.length === 0 && declaration.getNamespaceExport() === undefined)
+                if (!clause)
                     module.unresolvedStars.push(`${filePath} has an unresolved re-export ${specifier}`);
                 continue;
             }
-            if (named.length > 0) {
-                for (const item of named) {
-                    const imported = item.getName();
-                    const exported = item.getAliasNode()?.getText() ?? imported;
-                    const targetDeclarations = target.getExportedDeclarations().get(imported);
-                    const targetSymbol = target.getExportSymbols().find((symbol) => symbol.getName() === imported);
-                    const missingAlias = targetSymbol !== undefined && (targetSymbol.getFlags() & ts_morph_1.ts.SymbolFlags.Alias) !== 0 &&
-                        (targetSymbol.getAliasedSymbol()?.getDeclarations()?.length ?? 0) === 0;
-                    const missing = targetDeclarations === undefined || targetDeclarations.length === 0 || missingAlias
+            if (clause && ts.isNamedExports(clause)) {
+                for (const item of clause.elements) {
+                    const imported = (item.propertyName ?? item.name).text;
+                    const exported = item.name.text;
+                    const missing = !bindings.declarations(target).get(imported)?.length
                         ? `${filePath} re-exports missing name ${imported} from ${specifier}`
                         : undefined;
                     module.named.push({ exported, imported, missing, target });
-                    const declarations = source.getExportedDeclarations().get(exported);
+                    const declarations = bindings.declarations(source).get(exported);
                     if (declarations !== undefined)
-                        addCandidates(module.exports, exported, declarations, rootDirectory);
+                        addCandidates(module.exports, exported, declarations, bindings);
                 }
             }
-            else if (declaration.getNamespaceExport() === undefined) {
+            else if (!clause) {
                 module.stars.push(target);
             }
             else {
-                module.namespaces.push({ name: declaration.getNamespaceExport().getName(), source: target });
+                module.namespaces.push({ name: clause.name.text, source: target });
             }
-            if (!target.isInNodeModules())
+            if (!bindings.external(target))
                 visit(target);
         }
-        const checker = checkerExports(source, rootDirectory);
+        const checker = checkerExports(source, bindings);
         for (const name of module.explicit)
             if (!module.exports.has(name)) {
                 const declarations = checker.get(name);
@@ -134,7 +159,7 @@ const inspectExportSurface = (entry, rootDirectory) => {
         for (const [name, declarations] of checker)
             for (const nodes of declarations.values())
                 for (const node of nodes) {
-                    if (!ts_morph_1.Node.isSourceFile(node) || node.isInNodeModules())
+                    if (!ts.isSourceFile(node) || bindings.external(node))
                         continue;
                     module.namespaces.push({ name, source: node });
                     visit(node);
@@ -147,11 +172,11 @@ const inspectExportSurface = (entry, rootDirectory) => {
         changed = false;
         for (const module of modules.values())
             for (const target of module.stars) {
-                const targetExports = modules.get(target)?.exports ?? checkerExports(target, rootDirectory);
+                const targetExports = modules.get(target)?.exports ?? checkerExports(target, bindings);
                 for (const [name, candidates] of targetExports) {
                     if (name === "default" || module.explicit.has(name))
                         continue;
-                    changed = addCandidates(module.exports, name, [...candidates.values()].flat(), rootDirectory) || changed;
+                    changed = addCandidates(module.exports, name, [...candidates.values()].flat(), bindings) || changed;
                 }
             }
     }
@@ -186,7 +211,7 @@ const inspectExportSurface = (entry, rootDirectory) => {
     const followed = new Set();
     const followName = (source, name) => {
         const module = modules.get(source);
-        const key = `${source.getFilePath()}\u0000${name}`;
+        const key = `${source.fileName}\u0000${name}`;
         if (module === undefined || followed.has(key))
             return;
         followed.add(key);
@@ -246,7 +271,7 @@ const inspectExportSurface = (entry, rootDirectory) => {
     };
     visitNamespaces(entry);
     for (const [source, module] of modules) {
-        const filePath = relative(node_path_1.default.relative(rootDirectory, source.getFilePath()));
+        const filePath = bindings.file(source);
         for (const name of module.ambiguous) {
             ambiguous.push({ filePath, name });
             if (source === entry || namespaceReachable.has(source))

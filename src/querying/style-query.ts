@@ -10,7 +10,7 @@ import {
 
 import { engineExtension } from "../engine/extensions";
 import { idOf, siteIdOf, type Entity, type Limit, type LimitScope, type Relation } from "../engine/schema";
-import { defineFactKey, isRuntimeModule, requireQueryProject, type FactQuery } from "./index";
+import { defineFactKey, isRuntimeModule, requireQuerySession, type FactQuery } from "./index";
 
 const nonBlank = (value: string): boolean => value.trim().length > 0;
 
@@ -28,7 +28,7 @@ const createStyleQuery = (config: StyleQueryConfig): FactQuery<StyleDefinitionFa
     throw new Error("Style query JSX attributes must declare names and complete helper selectors.");
   const key = defineFactKey<StyleDefinitionFact>(config.id);
   return {
-    ...(config.isSelector === undefined ? { cacheKey: JSON.stringify([config.id, config.factories, config.jsxAttributes ?? []]) } : {}),
+    ...(config.isSelector === undefined ? { cacheKey: JSON.stringify(["style-query-v2", config.id, config.factories, config.jsxAttributes ?? []]) } : {}),
     key,
     collect: (context) => {
       const production = new Set(
@@ -36,7 +36,7 @@ const createStyleQuery = (config: StyleQueryConfig): FactQuery<StyleDefinitionFa
           .filter(({ kind }) => isRuntimeModule(kind))
           .map(({ filePath }) => filePath),
       );
-      return collectStyleDefinitions(requireQueryProject(context), production, context.rootDirectory, config);
+      return collectStyleDefinitions(requireQuerySession(context), production, context.rootDirectory, config);
     },
   };
 };
@@ -163,5 +163,5 @@ export const styleProvenanceExtension = (config: StyleQueryConfig) => {
       }
     }
     return { entities, families: ["extension:style-definition", "site:style-property", "relation:style-origin", "style:literal-value"], limitScopes, limits, relations };
-  }, stableOptions === undefined ? undefined : `style-provenance-v1:${stableOptions}`);
+  }, stableOptions === undefined ? undefined : `style-provenance-v2:${stableOptions}`);
 };

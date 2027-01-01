@@ -1,7 +1,12 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "@jest/globals";
 
-import { createSnapshot, snapshotFromFiles } from "../snapshot";
-import { openEngine, rust, typescript, unavailable } from "./index";
+import { captureGit, createSnapshot, snapshotFromFiles } from "../snapshot";
+import { openEngine, rust, typescript, unavailable, yaml } from "./index";
 import { loadParser } from "./navigation.fixture";
 
 describe("query completeness", () => {
@@ -17,6 +22,34 @@ describe("query completeness", () => {
       .toEqual([0, false, [["uncaptured", "hidden.md"]]]);
     expect(engine.query().repositoryFiles("README.md").expect(1).ok).toBe(true);
     expect([knownZero.count, knownZero.ok, knownZero.limits]).toEqual([0, true, []]);
+  });
+
+  it("keeps repository-file zero uncertain for an unselected Git symlink alias", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "completeness-git-symlink-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
+      git("init", "-q");
+      fs.mkdirSync(path.join(root, "src"));
+      fs.writeFileSync(path.join(root, "README.md"), "captured\n");
+      fs.writeFileSync(path.join(root, "src/a.ts"), "export const a = 1;");
+      fs.writeFileSync(path.join(root, "tsconfig.json"), "{}");
+      fs.symlinkSync("README.md", path.join(root, "hidden.md"));
+      git("add", "-A");
+      git("commit", "-q", "-m", "unselected-alias");
+
+      const snapshot = captureGit(root, "HEAD", { strict: true });
+      expect(snapshot.links).toEqual({});
+      expect(snapshot.files["hidden.md"]).toBeUndefined();
+      const engine = openEngine(snapshot, { providers: [typescript({ tsconfig: "tsconfig.json" })] });
+      const missing = engine.query().repositoryFiles("hidden.md").expect(0);
+      const knownZero = engine.query().repositoryFiles("absent.md").expect(0);
+      expect([missing.count, missing.ok, missing.limits.map(({ kind, location }) => [kind, location?.file])])
+        .toEqual([0, false, [["uncaptured", "hidden.md"]]]);
+      expect(engine.query().repositoryFiles("README.md").expect(1).ok).toBe(true);
+      expect([knownZero.count, knownZero.ok, knownZero.limits]).toEqual([0, true, []]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps not-selected source inventory uncertain inside its configured population", () => {
@@ -239,5 +272,29 @@ describe("query completeness", () => {
     }), { providers: [typescript({ tsconfig: "tsconfig.json" }), rust({ parser })] });
     const selected = partial.query().declarations({ name: "present" }).provider("typescript").expect(1);
     expect([selected.count, selected.ok, selected.limits]).toEqual([1, true, []]);
+  });
+
+  it("applies excluded-directory rules identically to literal glob roots across collection and inventory", () => {
+    const snapshot = createSnapshot({
+      files: { "dist/a.ts": "export const a = 1;", "dist/a.yaml": "a: 1\n", "tsconfig.json": "{}" },
+      label: "excluded-root", source: "memory",
+      uncaptured: [{ kind: "file", path: "dist/b.ts", reason: "too-large" }, { kind: "file", path: "dist/b.yaml", reason: "too-large" }],
+    });
+    const excluded = openEngine(snapshot, { cache: false, providers: [
+      typescript({ tsconfig: "tsconfig.json", globs: ["dist/**/*.ts"], excludedDirectories: ["dist"] }),
+      yaml({ globs: ["dist/**/*.yaml"], excludedDirectories: ["dist"] }),
+    ] });
+    for (const pattern of ["dist/**/*.ts", "dist/b.ts", "dist/**/*.yaml", "dist/b.yaml"]) {
+      const result = excluded.query().files(pattern).expect(0);
+      expect([pattern, result.count, result.ok, result.limits]).toEqual([pattern, 0, true, []]);
+    }
+    const included = openEngine(snapshot, { cache: false, providers: [
+      typescript({ tsconfig: "tsconfig.json", globs: ["dist/**/*.ts"], excludedDirectories: [] }),
+      yaml({ globs: ["dist/**/*.yaml"], excludedDirectories: [] }),
+    ] });
+    const ts = included.query().files("dist/**/*.ts").expect(1);
+    const ym = included.query().files("dist/**/*.yaml").expect(1);
+    expect([ts.count, ts.ok, ts.limits.map(({ location }) => location?.file)]).toEqual([1, false, ["dist/b.ts"]]);
+    expect([ym.count, ym.ok, ym.limits.map(({ location }) => location?.file)]).toEqual([1, false, ["dist/b.yaml"]]);
   });
 });
