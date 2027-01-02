@@ -1,0 +1,15 @@
+[package]
+name = "arch-engine-lang-yaml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-engine.workspace = true
+arch-engine-types.workspace = true
+arch-engine-yaml.workspace = true
+ryu-js.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

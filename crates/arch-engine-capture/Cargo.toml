@@ -1,0 +1,20 @@
+[package]
+name = "arch-engine-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-engine.workspace = true
+arch-engine-facts.workspace = true
+arch-engine-inputs.workspace = true
+arch-engine-types.workspace = true
+hex.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signal-hook.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true

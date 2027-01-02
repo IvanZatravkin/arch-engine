@@ -1,0 +1,41 @@
+[package]
+name = "arch-engine-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "arch-engine"
+path = "src/main.rs"
+
+[features]
+default = ["meaning"]
+# Search by meaning. The `arch-engine` program and package are always built with it.
+meaning = ["arch-engine-near/meaning"]
+
+[dependencies]
+arch-engine-capture.workspace = true
+arch-engine-collect.workspace = true
+arch-engine-engine.workspace = true
+arch-engine-evidence.workspace = true
+arch-engine-facts.workspace = true
+arch-engine-inputs.workspace = true
+arch-engine-near.workspace = true
+arch-engine-query.workspace = true
+arch-engine-tsrs.workspace = true
+arch-engine-types.workspace = true
+hex.workspace = true
+postcard.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zstd.workspace = true
+
+[build-dependencies]
+arch-engine-build-id.workspace = true
+
+[dev-dependencies]
+arch-engine-build-id.workspace = true
+tempfile.workspace = true

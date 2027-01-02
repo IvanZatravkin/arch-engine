@@ -1,0 +1,211 @@
+== the nearest declaration or import wins
++ callers board @ src/pier.rs: src/lib.rs:3
++ callers board @ src/lib.rs:
++ callers go @ src/pier.rs: src/lib.rs:11
++ callers go @ src/lib.rs:
++ callers tests.go @ src/lib.rs:
++ callers b.mix @ src/lib.rs: src/lib.rs:4
++ callers mix @ src/lib.rs:
++ callers two.hop @ src/lib.rs: src/lib.rs:7
++ callers one.hop @ src/lib.rs:
++ callers Wave @ src/lib.rs:
+pub mod pier;
+pub fn board() {} pub fn go() {} pub fn mix() {}
+pub fn a() { use pier::board; board(); }
+pub fn b() { fn mix() {} mix(); }
+mod one { pub fn hop() {} } mod two { pub fn hop() {} }
+use one::hop;
+pub fn c() { use two::*; hop(); }
+pub enum Sea { Wave(u8) }
+#[allow(non_snake_case)] pub fn Wave(_: u8) {}
+pub fn d() { use Sea::*; let _ = Wave(1); }
+#[cfg(test)] mod tests { fn go() {} #[test] fn sample() { use crate::pier::go; go() } }
+--- src/pier.rs
+pub fn board() {} pub fn go() {}
+== an import beats a glob in the same block, and a glob in an inner block beats both
+? callers a.tap @ src/lib.rs: src/lib.rs:6
+? callers b.tap @ src/lib.rs: src/lib.rs:7
+? callers ext.impl Tap for super::Pad.tap @ src/lib.rs: src/lib.rs:8
+mod a { pub fn tap() {} } mod b { pub fn tap() {} }
+mod ext { pub trait Tap { fn tap(&self); } impl Tap for super::Pad { fn tap(&self) {} } }
+pub struct Pad;
+pub fn check() {
+    use a::tap; use b::*; use ext::Tap as _;
+    tap();
+    { use b::*; tap(); }
+    Pad.tap();
+}
+== a closure wins over an import in the same block
+? callers inner.read @ src/lib.rs:
+mod inner { pub fn read() -> u8 { 0 } }
+pub fn load() -> u8 {
+    let read = || 1u8; let value = read();
+    use inner::read; value + read()
+}
+== an import that names only a type leaves the function visible
+? callers send @ src/lib.rs: src/lib.rs:5
+pub fn send() -> u8 { 3 }
+mod model { #[allow(non_camel_case_types)] pub struct send { pub id: u8 } }
+pub fn dispatch() -> u8 {
+    use model::send;
+    send { id: send() }.id
+}
+== raw names are the same names
+= callers board @ src/pier.rs: src/lib.rs:3
+= callers r#gen @ src/pier.rs: src/lib.rs:4
+= callers hull @ src/type.rs: src/lib.rs:6
+? callers send @ src/pier.rs: src/lib.rs:5
+pub mod pier;
+macro_rules! go { ($x:expr) => { $x } }
+pub fn a() { pier::r#board(); }
+pub fn b() { pier::r#gen(); }
+pub fn c() { go!(crate::pier::r#send()); }
+pub mod r#type; pub fn d() { r#type::hull(); }
+--- src/type.rs
+pub fn hull() {}
+--- src/pier.rs
+pub fn board() {} pub fn r#gen() {} pub fn send() {}
+== a raw name calls into a crate of an older edition
+= callers gen @ upstream/src/lib.rs: app/src/lib.rs:1
+= users gen @ upstream/src/lib.rs: app/src/lib.rs
+--- Cargo.toml
+workspace = { members = ["upstream", "app"], resolver = "2" }
+--- upstream/Cargo.toml
+package = { name = "upstream", edition = "2021" }
+--- upstream/src/lib.rs
+pub fn gen() {}
+--- app/Cargo.toml
+package = { name = "app", edition = "2024" }
+dependencies = { upstream = { path = "../upstream" } }
+--- app/src/lib.rs
+pub fn call() { upstream::r#gen() }
+== renames, renamed dependencies and a type from a crate further away
++ callers get @ deck/src/lib.rs: ship/src/lib.rs:4 ship/src/lib.rs:5
+? callers validate @ deck/src/lib.rs: ship/src/lib.rs:6
+~ callers actions.save @ bay/src/lib.rs: ship/src/lib.rs:7 | a macro writes the import
+--- Cargo.toml
+workspace = { members = ["deck", "bay", "ship"], resolver = "2" }
+--- deck/Cargo.toml
+package = { name = "low-deck", edition = "2024" }
+--- deck/src/lib.rs
+pub struct Mast; impl Mast { pub fn get(&self) {} } pub fn raise() -> Mast { Mast }
+pub struct Ticket; impl Ticket { pub fn validate(self) -> u8 { 1 } }
+--- bay/Cargo.toml
+package = { name = "bay", edition = "2024" }
+dependencies = { keel = { package = "low-deck", path = "../deck" } }
+--- bay/src/lib.rs
+pub use keel::{raise as lift, Mast as Pole};
+pub fn issue() -> keel::Ticket { keel::Ticket }
+#[macro_export] macro_rules! install { () => { use $crate::actions::*; } }
+pub mod actions { pub fn save() -> u8 { 2 } }
+--- ship/Cargo.toml
+package = { name = "ship", edition = "2024" }
+dependencies = { port = { package = "bay", path = "../bay" } }
+--- ship/src/lib.rs
+#[macro_use] extern crate port;
+use port::lift as sail;
+pub fn save() -> bool { false }
+pub fn a() { sail().get(); }
+pub fn b(mast: port::Pole) { mast.get(); }
+pub fn c() -> u8 { port::issue().validate() }
+pub fn d() -> u8 { install!(); save() }
+== a module path, a renamed export, a type alias and a glob
+= callers new @ src/arch.rs: src/lib.rs:4 src/lib.rs:4 src/lib.rs:5
+#[path = "arch.rs"] pub mod hut;
+pub use hut::Brick as Block;
+pub type Wall = Block;
+pub fn stack() { Wall::new(); Block::new(); }
+#[cfg(test)] mod tests { use super::*; #[test] fn builds() { Wall::new(); } }
+--- src/arch.rs
+pub struct Brick; impl Brick { pub fn new() -> Self { Self } }
+== a macro gets the last of several names
+? callers leave @ src/quay.rs: src/lib.rs:7
+? callers dock @ src/quay.rs: src/lib.rs:8
+? callers moor @ src/quay.rs: src/lib.rs:9
+pub mod quay; pub mod pier;
+pub use quay::leave as stop;
+pub use stop as end;
+pub use pier::halt as rest;
+use quay::moor as tie;
+macro_rules! go { ($f:ident) => { $f() } }
+pub fn a() { go!(end); }
+pub fn b() { go!(rest); }
+pub fn c() { go!(tie); }
+--- src/pier.rs
+pub use crate::quay::dock as halt;
+--- src/quay.rs
+pub fn leave() {} pub fn dock() {} pub fn moor() {}
+== a macro writes the call
+? callers sow @ src/orchard.rs: src/lib.rs:2
+~ callers get_width @ src/lib.rs: src/lib.rs:3 | `paste!` glues the name when it expands
+pub mod orchard; pub fn get_width() {}
+macro_rules! plant { ($p:ident) => { pub fn a() { crate::orchard::$p(); } } } plant!(sow);
+macro_rules! getters { ($n:ident) => { paste::paste! { pub fn b() { [<get_ $n>](); } } } } getters!(width);
+--- src/orchard.rs
+pub fn sow() {}
+== `cfg` chooses between two functions of one name
+? callers sense @ src/lib.rs: src/lib.rs:3
+? callers tap @ src/lib.rs: src/lib.rs:4
+#[cfg(unix)] pub fn sense() {} #[cfg(not(unix))] pub fn sense() {}
+#[cfg(unix)] pub fn tap() {} #[cfg(windows)] pub fn tap() {}
+pub fn a() { sense(); }
+pub fn b() { tap(); }
+== a function is passed on as a value
+? callers start @ src/lib.rs: src/lib.rs:5
+? callers buzz @ src/lib.rs: src/lib.rs:5
+= callers drift @ src/lib.rs: src/lib.rs:4
+? callers dig @ src/lib.rs: src/lib.rs:8
+? callers crack @ src/lib.rs: src/lib.rs:11
+pub struct Hooks { pub start: fn(), pub stop: fn() }
+pub fn start() {} pub fn buzz() {} pub fn drift() {} pub fn dig() {}
+pub fn a() -> Hooks { Hooks { start, stop: buzz } }
+pub fn b() { let hooks = Hooks { start: || drift(), stop: || () }; (hooks.start)(); }
+pub fn c(hooks: &Hooks) { (hooks.start)(); (hooks.stop)(); }
+pub fn d() {
+    let dig = || (); dig();
+    let f = crate::dig; f();
+}
+pub struct Nut; impl Nut { pub fn crack(&self) -> u8 { 1 } }
+pub fn e(nuts: &[Nut]) -> Vec<u8> { nuts.iter().map(Nut::crack).collect() }
+== the length of an array in a type is a call
+= callers width @ src/lib.rs: src/lib.rs:2
+pub const fn width() -> usize { 8 }
+pub struct Row(pub [u8; width()]);
+== a glob that leads nowhere known may bring the nearer function
+? callers send @ src/lib.rs:
+mod near { include!("gone.rs"); }
+pub fn send() {}
+pub fn a() { use near::inner::*; send(); }
+== what the answer's basis leaves out
+~ callers trace @ src/lib.rs: src/lib.rs:2 src/lib.rs:3 | `cfg` changes the parameters
+~ callers café @ src/lib.rs: src/lib.rs:5 | the call spells é as e and U+0301
+~ callers engine_ping @ src/lib.rs: src/lib.rs:8 | only the linker connects the names
+? callers network.send @ src/lib.rs: src/lib.rs:11
+pub fn trace(#[cfg(debug_assertions)] _line: u32) {}
+#[cfg(not(debug_assertions))] pub fn a() { trace(); }
+#[cfg(debug_assertions)] pub fn b() { trace(10); }
+pub fn café() {}
+pub fn c() { café(); }
+#[unsafe(no_mangle)] pub extern "C" fn engine_ping() {}
+mod ffi { unsafe extern "C" { #[link_name = "engine_ping"] pub fn ping(); } }
+pub fn d() { unsafe { ffi::ping() } }
+pub fn send() -> bool { false } mod network { pub fn send() -> u8 { 1 } }
+macro_rules! connect { () => { use crate::network::*; } }
+pub fn e() -> u8 { connect!(); send() }
+== a second function of the name takes the call when its receiver is read wrongly
+? callers Draw.draw @ src/lib.rs: src/lib.rs:4
+pub mod ui;
+pub trait Draw: Sized { fn draw(self) -> usize { 1 } }
+impl Draw for &ui::Menu {}
+pub fn preview(menu: &ui::Menu) -> usize { menu.draw() }
+--- src/ui.rs
+pub struct Menu;
+impl Menu { pub fn draw(self) {} }
+== a renamed import gives the function a second name
++ callers send @ src/mail.rs: src/lib.rs:3
++ callers ship @ src/mail.rs:
+pub mod mail;
+use mail::send as ship;
+pub fn a() { ship(); }
+--- src/mail.rs
+pub fn send() {} pub fn ship() {}

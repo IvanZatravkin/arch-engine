@@ -1,0 +1,13 @@
+[package]
+name = "arch-engine-inputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-facts.workspace = true
+arch-engine-runtime.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

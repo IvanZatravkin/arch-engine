@@ -1,0 +1,147 @@
+# The topics a `@topic` comment may name. Feature ids are read from .archlens/project-map/*.yaml, never copied here.
+version: 1
+topics:
+    - id: sha256-hashing
+      description: Compute SHA-256 or semantic content digests over strings, files, or snapshot payloads.
+      aliases: [digest, checksum, content-hash, fingerprint]
+      example: crates/arch-engine-engine/src/snapshot.rs#sha256_hex
+
+    - id: source-classification
+      description: Classify repository file paths by extension, language, declaration, config, test, or generated status.
+      aliases: [file-extension, language-detection, is-source, extname]
+      example: crates/arch-engine-facts/src/util.rs#is_source
+
+    - id: path-safety-normalization
+      description: Check relative POSIX paths for traversal, NUL and drive letters, and normalize separators.
+      aliases: [path-guard, posix-path, path-prefix, safe-path]
+      example: crates/arch-engine-engine/src/posix_path.rs#join_normalize
+
+    - id: glob-matching
+      description: Compile and evaluate path glob patterns (*, **, ?, negation vetoes) against captured paths.
+      aliases: [minimatch, path-filter, include-exclude]
+      example: crates/arch-engine-engine/src/glob.rs#path_matches
+
+    - id: line-offset-indexing
+      description: Build line-start offset tables and map byte or UTF-16 character offsets to line/column coordinates.
+      aliases: [line-starts, offset-to-line, binary-search-line]
+      example: crates/arch-engine-runtime/src/runtime/line_index.rs#line_starts
+
+    - id: utf16-text-slicing
+      description: Convert between UTF-8 byte spans and UTF-16 code-unit offsets or normalize JS whitespace runs.
+      aliases: [utf16, code-units, js-whitespace]
+      example: crates/arch-engine-facts/src/js/strings.rs#utf16_slice
+
+    - id: uri-percent-encoding
+      description: Percent-encode URI components or URL path/query segments matching RFC 3986 / JS encodeURIComponent.
+      aliases: [url-encode, percent-escape, uri-encode]
+      example: crates/arch-engine-facts/src/js.rs#encode_uri_component
+
+    - id: line-diffing
+      description: Compute line-level diffs, unified patch hunks, and declaration source before/after slices.
+      aliases: [myers-diff, hunks, patch-parse, source-diff]
+      example: crates/arch-engine-collect/src/hunks.rs#hunks_between
+
+    - id: scc-cycle-detection
+      description: Detect strongly connected components and shortest directed cycles over module or import graphs.
+      aliases: [tarjan, strongly-connected, import-cycles]
+      example: crates/arch-engine-engine/src/graph/components.rs#components
+
+    - id: rect-geometry
+      description: Positions and sizes of a two-dimensional view.
+      aliases: [viewport, camera]
+      example: crates/arch-engine-facts/src/workspace/model.rs#Camera
+
+    - id: git-revision-capture
+      description: Read Git objects, revisions and folders without running code of the repository.
+      aliases: [git-capture, snapshot-capture, merge-base, rev-parse]
+      example: crates/arch-engine-capture/src/git/directory.rs#capture_git_revisions
+
+    - id: git-history-parsing
+      description: Parse read-only Git log, --name-status, --numstat, and commit metadata streams.
+      aliases: [numstat, name-status, git-log]
+      example: crates/arch-engine-capture/src/git_history.rs#parse_numstat
+
+    - id: cochange-statistics
+      description: Which files change together, over renames.
+      aliases: [fisher-exact, hypergeometric, rename-chain, change-partners]
+      example: crates/arch-engine-facts/src/workspace/history.rs#chain_renames
+
+    - id: schema-validation
+      description: Check parsed JSON and YAML against expected keys and types.
+      aliases: [config-validate, strict-keys, data-only-config]
+      example: crates/arch-engine-facts/src/validate.rs#assert_allowed_keys
+
+    - id: yaml-parsing
+      description: Parse YAML documents with source line/column spans and pretty error carets.
+      aliases: [yaml-reader, yaml-events, links-yaml]
+      example: crates/arch-engine-facts/src/yaml.rs#parse_document
+
+    - id: ts-compiler-adapter
+      description: Interface with TypeScript/tsrs compiler sessions for AST symbols, exports, assignability, and return receipts.
+      aliases: [tsrs, type-checker, assignability, ts-evidence]
+      example: crates/arch-engine-collect/src/ts_scope.rs#with_query_compiler
+
+    - id: rust-cargo-analysis
+      description: Parse Cargo.toml manifests and Rust source trees into crates, dependencies, modules, and use-edges statically.
+      aliases: [cargo-graph, rust-modules, crate-tree]
+      example: crates/arch-engine-collect/src/providers.rs#rust_modules_output
+
+    - id: wgsl-shader-analysis
+      description: Parse and compose WGSL/WESL shaders via Naga IR to extract entry points, bindings, and struct layouts.
+      aliases: [naga, wesl, shader-bindings, wgsl-compose]
+      example: crates/arch-engine-collect/src/wgsl_compose.rs#composed_wgsl_provider
+
+    - id: syntax-tree-extraction
+      description: Extract syntactic declarations, imports, and call sites via tree-sitter for Python, Go, Ruby, and Rust.
+      aliases: [tree-sitter, syntactic-calls, multi-language]
+      example: crates/arch-engine-lang-rust/src/rust/syntax/comments.rs#extract_rust_comments
+
+    - id: decision-gate-extraction
+      description: Branch conditions and operations as expressions.
+      aliases: [branch-gates, expression-ir]
+      example: crates/arch-engine-facts/src/model/decisions.rs#DecisionGate
+
+    - id: points-to-execution
+      description: Which code runs in which context, and messages between workers.
+      aliases: [worker-messages, execution-context, message-delivery, reachability]
+      example: crates/arch-engine-facts/src/model/execution.rs#Reachability
+
+    - id: source-map-runtime
+      description: CPU profiles and coverage, resolved through source maps and compared between two revisions.
+      aliases: [cpu-profile, source-map, v8-coverage, runtime-delta]
+      example: crates/arch-engine-runtime/src/runtime/facts.rs#analyze_runtime_profile
+
+    - id: external-input-connectors
+      description: Read measurement files (coverage, test results, traces, check results, GPU frames) and check their revision.
+      aliases: [istanbul, trace-spans, test-results, gpu-frame, connector-checks]
+      example: crates/arch-engine-capture/src/connectors_host.rs#read_manifest_file
+
+    - id: mermaid-diagram-checking
+      description: Diagram links files and the boxes and arrows they claim.
+      aliases: [mermaid, authored-diagram, premise-check]
+      example: crates/arch-engine-facts/src/diagram/links.rs#read_links
+
+    - id: saved-readings
+      description: Save and reuse provider output for the same captured content and collection plan.
+      aliases: [reading-cache, provider-cache]
+      example: crates/arch-engine-host/src/readings.rs#code
+
+    - id: search-ranking
+      description: Rank selected rows by words or meaning and reuse passage vectors.
+      aliases: [embeddings, bm25]
+      example: crates/arch-engine-near/src/rank.rs#ranker
+
+    - id: query-engine-evaluation
+      description: Evaluate queries, batches, joins and rules, and the evidence they ask for.
+      aliases: [batch-query, evidence-provider, query-steps, rule-eval]
+      example: clients/query/run.mjs#run
+
+    - id: code-tag-registry
+      description: Load, validate, suggest nearest tags, enforce tag rules, and analyze feature removal over @topic/@feature registries.
+      aliases: [tag-registry, tag-rules, feature-removal]
+      example: clients/query/tags.mjs#loadTagRegistry
+
+    - id: license-notices
+      description: Collect the license texts of third-party code that the program contains.
+      aliases: [third-party-licenses, spdx]
+      example: scripts/notices/rust-text.cjs#renderNotices

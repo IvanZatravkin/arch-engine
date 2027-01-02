@@ -1,0 +1,332 @@
+== a path, a pattern or a type uses an export without an import
+= users WIDTH @ src/kit.rs: src/left.rs src/right.rs
+= users COLOR @ src/kit.rs: src/lib.rs
+= users Lamp @ src/kit.rs: src/lib.rs
+= users Flag @ src/kit.rs: src/lib.rs
+= users Packet @ src/kit.rs: src/right.rs
+pub mod kit; pub mod left; pub mod right;
+pub fn run() { let _ = kit::COLOR; let _ = kit::Lamp; let _ = kit::Flag::Red; }
+--- src/left.rs
+use crate::kit::WIDTH;
+pub fn a() -> u32 { WIDTH }
+--- src/right.rs
+pub fn b() -> u32 { crate::kit::WIDTH }
+pub fn c(_: &crate::kit::Packet) {}
+--- src/kit.rs
+pub const WIDTH: u32 = 3; pub const COLOR: u32 = 0;
+pub struct Lamp; pub enum Flag { Red } pub struct Packet { pub id: u32 }
+== a path uses every module it leads through
+= users session @ src/weather.rs: src/lib.rs
+= users forecast @ src/weather.rs: src/lib.rs
+pub mod weather;
+pub fn a() { let _ = weather::session::pick(); }
+pub fn b() -> bool { matches!(weather::forecast::pick(), weather::forecast::Mode::Wet) }
+--- src/weather.rs
+pub mod session;
+pub mod forecast;
+--- src/weather/session.rs
+pub fn pick() -> u8 { 1 }
+--- src/weather/forecast.rs
+pub enum Mode { Wet }
+pub fn pick() -> Mode { Mode::Wet }
+== an included file uses names of the file around it
+? users READY @ src/lib.rs: src/client.rs
+~ users LIMIT @ src/lib.rs: src/client.rs | the format string captures the name
+~ users code @ src/lib.rs: src/client.rs | the shorthand pattern names a constant
+pub const READY: u8 = 1;
+pub const LIMIT: u8 = 9;
+#[allow(non_upper_case_globals)] pub const code: u8 = 7;
+pub struct Status { pub code: u8 }
+include!("client.rs");
+--- src/client.rs
+pub fn active(n: u8) -> bool { match n { READY => true, _ => false } }
+pub fn message() -> String { format!("limit {LIMIT}") }
+pub fn valid(status: Status) -> bool { match status { Status { code } => true, _ => false } }
+== a glob brings the export, unless the file gives its name to something else
+= users LIMIT @ src/kit.rs: src/left.rs
+= users DEPTH @ src/kit.rs:
+? users width @ src/kit.rs:
+? users WIDE @ src/kit.rs: src/right.rs
+macro_rules! wide { () => { WIDE } }
+pub mod kit; pub mod left; pub mod right;
+--- src/left.rs
+use crate::kit::*;
+pub fn a() -> u8 { LIMIT }
+pub fn b(width: u8) -> u8 { width }
+--- src/right.rs
+use crate::kit::*;
+pub fn c() -> u8 { wide!() }
+--- src/kit.rs
+pub const LIMIT: u8 = 1; pub const DEPTH: u8 = 2; pub const WIDE: u8 = 3; pub fn width() {}
+== a glob brings a module, and paths start with it
+= users LIMIT @ src/store.rs: src/glob.rs
+= users make @ src/store.rs: src/glob.rs
+= users Kind @ src/store.rs: src/glob.rs
+= users store @ src/lib.rs: src/glob.rs
+pub mod store; pub mod glob;
+--- src/store.rs
+pub const LIMIT: u8 = 1; pub fn make() {} pub struct Kind;
+--- src/glob.rs
+mod tests {
+    use super::super::*;
+    fn a() -> u8 { store::LIMIT }
+    fn b() { store::make(); }
+    fn c(_: store::Kind) {}
+}
+== two globs bring a module of one name
+? users LEFT @ src/left/tray.rs: src/glob.rs
+pub mod left; pub mod right; pub mod glob;
+--- src/left/mod.rs
+pub mod tray;
+--- src/left/tray.rs
+pub const LEFT: u8 = 1;
+--- src/right/mod.rs
+#[cfg(unix)] pub mod tray;
+--- src/right/tray.rs
+pub const RIGHT: u8 = 1;
+--- src/glob.rs
+use crate::left::*; use crate::right::*;
+pub fn a() -> u8 { tray::LEFT }
+== a module and a function of one name, side by side
+= users Kind @ src/shop/store.rs: src/shop/mod.rs
+pub mod shop;
+--- src/shop/mod.rs
+mod store; pub fn store() -> Vec<store::Kind> { Vec::new() }
+--- src/shop/store.rs
+pub struct Kind;
+== a function re-exported from the module it is named after
++ users gauge @ src/panel/gauge.rs: src/draw.rs
+= users Tone @ src/panel/gauge.rs: src/draw.rs
+pub mod panel; pub mod draw;
+--- src/panel/mod.rs
+mod gauge; pub use gauge::{Tone, gauge};
+--- src/panel/gauge.rs
+pub enum Tone { Warm } pub fn gauge(_: Tone) {}
+--- src/draw.rs
+pub fn a() { crate::panel::gauge(crate::panel::Tone::Warm); }
+== an import of a module uses it, a re-export does not
++ users depot @ src/yard.rs: src/draw.rs src/paint.rs
+pub mod yard; pub mod draw; pub mod paint; pub mod other;
+--- src/yard.rs
+pub mod depot;
+--- src/yard/depot.rs
+pub fn open() {}
+--- src/draw.rs
+use crate::yard::depot;
+pub fn a() { depot::open(); }
+--- src/paint.rs
+use crate::yard::depot::open;
+pub fn b() { open(); }
+--- src/other.rs
+pub use crate::yard::depot::open as unlock;
+== a glob brings a trait whose method is called
+? users Greeting @ src/group.rs: src/lib.rs
+pub mod group;
+use crate::group::*;
+pub fn run(g: &Guest) { g.hello() }
+--- src/group.rs
+pub trait Greeting { fn hello(&self) {} } pub struct Guest; impl Greeting for Guest {}
+== a file uses what it re-exports
+? users checks @ src/lib.rs: src/api.rs
+pub mod checks; pub mod api;
+--- src/checks.rs
+pub fn verify() {}
+--- src/api.rs
+pub use crate::checks::verify;
+pub fn run() { verify() }
+== two modules of one file have the same name
+? users v1.data @ src/store.rs: src/lib.rs
+pub mod store; pub mod draw;
+pub fn a(_: store::v1::data::Person) {}
+--- src/draw.rs
+pub fn b(_: crate::store::v2::data::Person) {}
+--- src/store.rs
+pub mod v1 { pub mod data { pub struct Person; } } pub mod v2 { pub mod data { pub struct Person; } }
+== a re-export alone is no use, and its new name is looked for too
+= users Kind @ src/kit.rs: src/left.rs
++ users Mast @ src/kit.rs: src/left.rs
+= users Lamp @ src/kit.rs: src/left.rs
+pub mod kit; pub mod left; pub mod right; pub(crate) use kit::{Kind as Sort, Mast as Pole}; pub use kit::Lamp;
+--- src/kit.rs
+pub struct Kind; pub struct Mast; pub struct Lamp;
+--- src/left.rs
+pub fn b(_: crate::Sort, _: crate::Pole, _: crate::Lamp) {}
+--- src/right.rs
+pub struct Pole;
+== a re-export of what is inside an enum
+? users Flag @ src/kit.rs: src/left.rs
++ users Tide @ src/kit.rs:
+pub mod kit; pub mod left; pub use kit::Flag::Red; pub use kit::Tide::*;
+--- src/kit.rs
+pub enum Flag { Red } pub enum Tide { Low }
+--- src/left.rs
+pub fn a() { let _ = crate::Red; }
+== a file reaches the module around it through `super`
+? users api @ src/lib.rs: src/api/import.rs src/api/glob.rs src/api/call.rs
+= users lone @ src/lib.rs:
+pub mod api; pub mod lone;
+--- src/api.rs
+mod import; mod glob; mod call; pub fn ready() {}
+--- src/api/import.rs
+use super::ready;
+pub fn a() { ready() }
+--- src/api/glob.rs
+use super::*;
+pub fn b() { ready() }
+--- src/api/call.rs
+pub fn c() { super::ready() }
+--- src/lone.rs
+mod part;
+--- src/lone/part.rs
+// super::ready
+pub fn d() -> &'static str { "super::ready" }
+== `super` in a file that `#[path]` puts outside the module's folder
+? users api @ src/lib.rs: src/child.rs src/broken.rs
+? users deep @ src/api.rs: src/far/leaf.rs
+? users inner @ src/lib.rs: src/inner.rs
+= users side @ src/lib.rs:
+pub mod api; pub mod side; pub mod inner { #[path = "../inner.rs"] mod file; pub fn open() {} }
+--- src/api.rs
+#[path = "child.rs"] mod child; #[path = "broken.rs"] mod broken; pub fn ready() {}
+#[path = "far/deep.rs"] pub mod deep;
+--- src/child.rs
+pub fn a() { super::ready() }
+--- src/broken.rs
+pub fn b() { super::ready() } pub fn c() { let = ; }
+--- src/far/deep.rs
+#[path = "leaf.rs"] mod leaf; pub fn dig() {}
+--- src/far/leaf.rs
+pub fn d() { super::dig() }
+--- src/inner.rs
+pub fn e() { super::open() }
+--- src/side.rs
+pub fn f() {}
+== `use Enum::*` passes the variants on, and their users need not name the enum
+? users Status @ src/kit.rs: src/kit.rs | the limit names the file that passes them on, not src/left.rs
+? users Tide @ src/kit.rs: src/lib.rs src/lib.rs | counted once, and named as the file that passes them on
+? users Mood @ src/glum.rs: src/glum.rs | in a file that does not parse, after an unclosed quote
+= users Flag @ src/kit.rs: src/left.rs
+pub mod kit; pub mod glum; pub mod left; pub use kit::Tide::*;
+pub fn a(_: kit::Tide) {}
+--- src/kit.rs
+pub enum Status { Ready } pub use Status::*;
+pub enum Tide { Low } pub enum Flag { Red }
+--- src/glum.rs
+pub enum Mood { Glad }
+pub fn b() { let s = "never closed; }
+pub use Mood::*;
+--- src/left.rs
+use crate::kit::Flag::*;
+pub fn c() { let _ = (crate::kit::Ready, crate::Low, crate::glum::Glad, Red); }
+== a file renames its own export
+? users Knot @ src/kit.rs: src/left.rs src/right.rs
+pub mod kit; pub mod left; pub mod right;
+--- src/kit.rs
+pub struct Knot; pub mod inner { pub use super::Knot as Bow; }
+--- src/left.rs
+pub fn a(_: crate::kit::inner::Bow) {}
+--- src/right.rs
+use crate::kit::inner::*;
+pub fn b(_: Bow) {}
+== a private import renames the export for the modules below it
+? users Reed @ src/kit.rs: src/pond.rs src/pond/bank.rs
+pub mod kit; pub mod pond;
+--- src/kit.rs
+pub struct Reed;
+--- src/pond.rs
+mod bank; use crate::kit::Reed as Stem;
+--- src/pond/bank.rs
+pub fn a() { any!(super::Stem); }
+== a file that no crate reaches may use an export
+? users Bolt @ src/kit.rs: src/left.rs src/lost.rs
+? users Nail @ src/kit.rs: src/lost.rs src/found.rs
+? users kit @ src/lib.rs: src/left.rs src/lost.rs src/kit/lost.rs
+= users Nut @ src/kit.rs: src/left.rs
+= users left @ src/lib.rs:
+pub mod kit; pub mod left;
+--- src/kit.rs
+pub struct Bolt; pub struct Nut; pub struct Nail;
+--- src/left.rs
+use crate::kit::{Bolt, Nut};
+pub fn a(_: Bolt, _: Nut) {}
+--- src/lost.rs
+pub use crate::kit::Nail as Pin;
+pub fn b(_: crate::kit::Bolt) {}
+--- src/found.rs
+pub fn c(_: crate::lost::Pin) {}
+--- src/kit/lost.rs
+pub fn d() { super::open() }
+== an import that cannot be resolved may bring an export
+? users Gear @ src/kit.rs: src/left.rs
+? users Axle @ src/kit.rs: src/right.rs
+? users Wheel @ src/kit.rs: src/glob.rs
+? users Spin @ src/kit.rs: src/turn.rs
+? users kit @ src/lib.rs: src/kit/part.rs
+= users Spare @ src/kit.rs: src/wagon.rs
+pub mod kit; pub mod left; pub mod right; pub mod glob; pub mod turn; pub mod wagon; use crate::gone::Axle as Rod;
+setup::modules! { gone }
+--- src/kit.rs
+pub mod part; pub struct Gear; pub struct Axle; pub struct Wheel; pub struct Spare;
+pub trait Spin { fn spin(&self) {} } impl Spin for Wheel {}
+--- src/kit/part.rs
+use super::made_by_a_macro;
+--- src/left.rs
+use crate::gone::Gear;
+pub fn a(_: Gear) {}
+--- src/right.rs
+pub fn b(_: crate::Rod) {}
+--- src/glob.rs
+use crate::gone::*;
+pub fn c(_: Wheel) {}
+--- src/turn.rs
+use crate::gone::*;
+pub fn d() { crate::glob::wheel().spin() }
+--- src/wagon.rs
+pub fn e(_: crate::kit::Spare) {}
+== a file that does not parse may use an export
+? users Lens @ src/kit.rs: src/broken.rs
+? users Hood @ src/kit.rs: src/broken.rs
+? users Case @ src/kit.rs: src/left.rs src/broken.rs
+= users Cap @ src/kit.rs: src/left.rs
+? users Cork @ src/kit.rs: src/left.rs src/broken.rs
+pub mod kit; pub mod broken; pub mod left;
+--- src/kit.rs
+pub struct Lens; pub struct Hood; pub struct Cap; pub struct Case; pub struct Cork;
+--- src/broken.rs
+pub use crate::kit::Case as Box;
+macro_rules! cork { () => { $crate::kit::Cork } }
+pub fn e(_: crate::kit::Cork) {}
+pub fn a(_: crate::kit::Lens) { let x = ; }
+pub fn b() { let s = "never closed; }
+pub fn c(_: crate::kit::Hood) {}
+--- src/left.rs
+pub fn d(_: crate::kit::Cap, _: crate::broken::Box) { cork!(); }
+== a module whose file was not captured may use any export
+? users Plug @ src/kit.rs: src/gone.rs
+pub mod kit; pub mod gone;
+--- src/kit.rs
+pub struct Plug;
+== a module whose file is captured but not read as Rust may use any export
+? users Cord @ src/kit.rs: src/part.inc
+pub mod kit; #[path = "part.inc"] mod part;
+--- src/kit.rs
+pub struct Cord;
+--- src/part.inc
+pub fn a(_: crate::kit::Cord) {}
+== code outside Rust may call an export
+? users tick @ src/lib.rs: src/left.rs outside
+? callers tick @ src/lib.rs: src/left.rs:1 outside
+? callers stop @ src/lib.rs: outside
+? callers wait @ src/lib.rs: outside
+? callers impl Board.show @ src/lib.rs: outside
+= callers impl Board.hide @ src/lib.rs:
+= callers serve @ src/lib.rs:
+pub mod left; pub struct Board;
+#[wasm_bindgen(js_name = "onTick")] pub fn tick() {}
+#[unsafe(no_mangle)] pub extern "C" fn stop() {}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)] pub fn wait() {}
+#[wasm_bindgen] impl Board { /// Shows it.
+    pub fn show(&self) {} fn hide(&self) {} }
+#[tokio::main] async fn serve() {}
+--- src/left.rs
+pub fn a() { crate::tick() }

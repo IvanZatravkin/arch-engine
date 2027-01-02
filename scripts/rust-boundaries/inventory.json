@@ -1,0 +1,8 @@
+{
+    "privateStateOwners": [
+        {
+            "path": "tsrs/src/session/scope.rs",
+            "item": "session::scope::TsSession"
+        }
+    ]
+}

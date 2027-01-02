@@ -1,60 +1,97 @@
 {
-  "name": "arch-engine",
-  "version": "0.2.6",
-  "description": "Compiler-backed neutral facts and execution for project-owned architecture rules",
-  "private": true,
-  "repository": { "type": "git", "url": "git+https://github.com/IvanZatravkin/arch-engine.git" },
-  "bugs": "https://github.com/IvanZatravkin/arch-engine/issues",
-  "homepage": "https://github.com/IvanZatravkin/arch-engine#readme",
-  "keywords": ["static-analysis", "code-query", "architecture", "typescript", "tree-sitter"],
-  "type": "commonjs",
-  "license": "MIT",
-  "packageManager": "pnpm@11.20.0",
-  "engines": { "node": ">=22.20.0" },
-  "files": [
-    "dist/cjs/**/*.js", "dist/cjs/**/*.d.ts", "dist/esm/*.mjs",
-    "dist/cjs/rust/tree-sitter-rust.wasm", "dist/cjs/wgsl/naga_bridge.wasm",
-    "dist/cjs/tree-sitter/grammars/tree-sitter-*.wasm", "dist/cjs/tree-sitter/grammars/LICENSE.*.txt",
-    "skills", "examples", "docs/reference.md", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"
-  ],
-  "bin": { "arch-engine": "dist/cjs/cli/main.js" },
-  "exports": {
-    "./core": { "types": "./dist/cjs/core/index.d.ts", "import": "./dist/esm/core.mjs", "require": "./dist/cjs/core/index.js" },
-    "./compat": { "types": "./dist/cjs/compat/index.d.ts", "import": "./dist/esm/compat.mjs", "require": "./dist/cjs/compat/index.js" },
-    "./engine": { "types": "./dist/cjs/engine/index.d.ts", "import": "./dist/esm/engine.mjs", "require": "./dist/cjs/engine/index.js" },
-    "./gate": { "types": "./dist/cjs/gate/index.d.ts", "import": "./dist/esm/gate.mjs", "require": "./dist/cjs/gate/index.js" },
-    "./querying": { "types": "./dist/cjs/querying/index.d.ts", "import": "./dist/esm/querying.mjs", "require": "./dist/cjs/querying/index.js" },
-    "./reporting": { "types": "./dist/cjs/reporting/index.d.ts", "import": "./dist/esm/reporting.mjs", "require": "./dist/cjs/reporting/index.js" },
-    "./rust": { "types": "./dist/cjs/rust/index.d.ts", "import": "./dist/esm/rust.mjs", "require": "./dist/cjs/rust/index.js" },
-    "./rules": { "types": "./dist/cjs/rules/index.d.ts", "import": "./dist/esm/rules.mjs", "require": "./dist/cjs/rules/index.js" },
-    "./snapshot": { "types": "./dist/cjs/snapshot/index.d.ts", "import": "./dist/esm/snapshot.mjs", "require": "./dist/cjs/snapshot/index.js" },
-    "./testing": { "types": "./dist/cjs/testing/index.d.ts", "import": "./dist/esm/testing.mjs", "require": "./dist/cjs/testing/index.js" },
-    "./wgsl": { "types": "./dist/cjs/wgsl/index.d.ts", "import": "./dist/esm/wgsl.mjs", "require": "./dist/cjs/wgsl/index.js" }
-  },
-  "scripts": {
-    "build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/esm-facades.mjs",
-    "build:naga-bridge": "node scripts/build-naga-bridge.mjs",
-    "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext test/types.mts test/types.cts",
-    "lint": "eslint src scripts test --max-warnings 0",
-    "check:context": "node scripts/check-context.mjs",
-    "test": "jest --runInBand && node --test test/package.test.mjs test/examples.test.mjs",
-    "check": "pnpm check:context && pnpm build && pnpm typecheck && pnpm lint && pnpm test"
-  },
-  "dependencies": { "typescript7": "npm:typescript@7.1.2", "web-tree-sitter": "0.27.2", "yaml": "2.9.1" },
-  "peerDependencies": { "toml-eslint-parser": "1.0.3" },
-  "peerDependenciesMeta": { "toml-eslint-parser": { "optional": true } },
-  "devDependencies": {
-    "@jest/globals": "29.7.0",
-    "@swc/core": "1.10.16",
-    "@swc/jest": "0.2.37",
-    "@types/jest": "29.5.14",
-    "@types/node": "22.15.30",
-    "@typescript-eslint/eslint-plugin": "8.38.0",
-    "@typescript-eslint/parser": "8.38.0",
-    "eslint": "9.32.0",
-    "jest": "29.7.0",
-    "toml-eslint-parser": "1.0.3",
-    "tsx": "4.23.1",
-    "typescript": "5.8.2"
-  }
+    "name": "arch-engine",
+    "version": "0.3.0",
+    "description": "Reads a repository state and answers questions about it: code, changes, history, measurements, tags and rules.",
+    "private": true,
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/IvanZatravkin/arch-engine.git"
+    },
+    "bugs": "https://github.com/IvanZatravkin/arch-engine/issues",
+    "homepage": "https://github.com/IvanZatravkin/arch-engine#readme",
+    "keywords": [
+        "static-analysis",
+        "code-query",
+        "architecture",
+        "typescript",
+        "rust"
+    ],
+    "type": "commonjs",
+    "packageManager": "pnpm@12.15.0",
+    "files": [
+        "bin/arch-engine",
+        "bin/arch-engine.mjs",
+        "bin/model.mjs",
+        "clients/query",
+        "!clients/query/*.test.mjs",
+        "!clients/query/*test-helpers.mjs",
+        "skills/code-tags",
+        "scripts/boundary-settings.cjs",
+        "scripts/check-rust-boundaries.cjs",
+        "scripts/check-source-size.cjs",
+        "scripts/notices",
+        "scripts/rust-boundaries",
+        "scripts/rust-grammar",
+        "scripts/source-size",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md"
+    ],
+    "bin": {
+        "arch-engine": "bin/arch-engine.mjs"
+    },
+    "exports": {
+        "./query": {
+            "types": "./clients/query/index.d.mts",
+            "default": "./clients/query/index.mjs"
+        },
+        "./clients/query/*": "./clients/query/*",
+        "./boundaries": "./scripts/check-rust-boundaries.cjs",
+        "./boundaries/*": "./scripts/rust-boundaries/*",
+        "./source-size": "./scripts/check-source-size.cjs",
+        "./source-size/*": "./scripts/source-size/*",
+        "./notices/*": "./scripts/notices/*",
+        "./skills/code-tags/*": "./skills/code-tags/*",
+        "./package.json": "./package.json"
+    },
+    "engines": {
+        "node": ">=22.20.0"
+    },
+    "os": [
+        "linux"
+    ],
+    "cpu": [
+        "x64"
+    ],
+    "scripts": {
+        "build": "node scripts/build.cjs",
+        "check": "node scripts/check.cjs",
+        "pack:archive": "node scripts/pack.cjs"
+    },
+    "dependencies": {
+        "yaml": "2.9.1"
+    },
+    "peerDependencies": {
+        "toml-eslint-parser": "1.0.3",
+        "typescript": "*",
+        "web-tree-sitter": "0.27.2"
+    },
+    "peerDependenciesMeta": {
+        "toml-eslint-parser": {
+            "optional": true
+        },
+        "typescript": {
+            "optional": true
+        },
+        "web-tree-sitter": {
+            "optional": true
+        }
+    },
+    "devDependencies": {
+        "@types/node": "22.20.5",
+        "toml-eslint-parser": "1.0.3",
+        "typescript": "7.1.0-beta",
+        "web-tree-sitter": "0.27.2"
+    }
 }

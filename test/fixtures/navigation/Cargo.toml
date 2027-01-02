@@ -1,5 +1,0 @@
-[workspace]
-members = ["crates/*"]
-
-[workspace.dependencies]
-inherited = { package = "base", path = "crates/base" }

@@ -1,0 +1,97 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/arch-engine-types",
+    "crates/arch-engine-engine",
+    "crates/arch-engine-tsrs",
+    "crates/arch-engine-lang-ts",
+    "crates/arch-engine-lang-rust",
+    "crates/arch-engine-lang-wgsl",
+    "crates/arch-engine-lang-syntax",
+    "crates/arch-engine-yaml",
+    "crates/arch-engine-lang-yaml",
+    "crates/arch-engine-query",
+    "crates/arch-engine-near",
+    "crates/arch-engine-facts",
+    "crates/arch-engine-capture",
+    "crates/arch-engine-collect",
+    "crates/arch-engine-host",
+    "crates/arch-engine-runtime",
+    "crates/arch-engine-inputs",
+    "crates/arch-engine-evidence",
+    "crates/arch-engine-build-id",
+]
+
+[profile.release]
+strip = true
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+
+[workspace.dependencies]
+# Internal workspace crates
+arch-engine-types = { path = "crates/arch-engine-types" }
+arch-engine-engine = { path = "crates/arch-engine-engine" }
+arch-engine-tsrs = { path = "crates/arch-engine-tsrs" }
+arch-engine-lang-ts = { path = "crates/arch-engine-lang-ts" }
+arch-engine-lang-rust = { path = "crates/arch-engine-lang-rust" }
+arch-engine-lang-wgsl = { path = "crates/arch-engine-lang-wgsl" }
+arch-engine-lang-syntax = { path = "crates/arch-engine-lang-syntax" }
+arch-engine-yaml = { path = "crates/arch-engine-yaml" }
+arch-engine-lang-yaml = { path = "crates/arch-engine-lang-yaml" }
+arch-engine-query = { path = "crates/arch-engine-query" }
+arch-engine-near = { path = "crates/arch-engine-near" }
+arch-engine-facts = { path = "crates/arch-engine-facts" }
+arch-engine-capture = { path = "crates/arch-engine-capture" }
+arch-engine-collect = { path = "crates/arch-engine-collect" }
+arch-engine-runtime = { path = "crates/arch-engine-runtime" }
+arch-engine-inputs = { path = "crates/arch-engine-inputs" }
+arch-engine-evidence = { path = "crates/arch-engine-evidence" }
+arch-engine-build-id = { path = "crates/arch-engine-build-id" }
+
+# Pinned exact tsrs 7.1.0 crates — ONLY crates/arch-engine-tsrs may depend on tsrs_*.
+tsrs_ast = "=7.1.0"
+tsrs_checker = "=7.1.0"
+tsrs_compiler = "=7.1.0"
+tsrs_core = "=7.1.0"
+tsrs_module = "=7.1.0"
+tsrs_parser = "=7.1.0"
+tsrs_scanner = "=7.1.0"
+tsrs_tsoptions = "=7.1.0"
+tsrs_vfs = "=7.1.0"
+
+# Permissive dependencies (MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0 / Unlicense)
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+serde_yaml_ng = "0.10.0"
+sha2 = "0.10.9"
+hex = "0.4.3"
+rustc-hash = "2.1.3"
+indexmap = { version = "2.14.0", features = ["serde"] }
+fancy-regex = "=0.20.2"
+ryu-js = "=1.0.4"
+unsafe-libyaml = "=0.2.11"
+icu_collator = "=2.3.1"
+rayon = "1.12.0"
+regex = "1.13.1"
+regress = { version = "=0.12.0", features = ["utf16", "prohibit-unsafe"] }
+tree-sitter = "0.25.10"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-python = "=0.25.0"
+tree-sitter-go = "=0.25.0"
+tree-sitter-ruby = "=0.23.1"
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in", "serialize"] }
+unicode-ident = "=1.0.27"
+wesl = "=0.6.0"
+wgsl-parse = "=0.6.0"
+toml = "1.2.3"
+thiserror = "2.0.17"
+signal-hook = "0.3.18"
+tempfile = "3.27.0"
+postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }
+zstd = "=0.13.6"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }

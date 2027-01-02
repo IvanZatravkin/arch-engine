@@ -1,0 +1,137 @@
+== a bound from outside may hand out the asked type
+? callers scan @ src/lib.rs: src/lib.rs:5 src/lib.rs:6
+? callers get @ src/lib.rs: src/lib.rs:6
+? callers peek @ src/lib.rs: src/lib.rs:7
+? callers mark @ src/lib.rs: src/lib.rs:8
+? callers print @ src/lib.rs: src/lib.rs:10
+? callers tear @ src/lib.rs: src/lib.rs:11
+? callers bend @ src/lib.rs: src/lib.rs:12
+? callers wave @ src/lib.rs: src/lib.rs:13
+? callers fill @ src/lib.rs: src/lib.rs:14
+? callers cut @ src/lib.rs: src/lib.rs:15
+? callers hoot @ src/lib.rs: src/lib.rs:17
+use std::ops::Deref;
+pub struct Token;
+impl Token { pub fn scan(&self) {} pub fn get(&self) {} pub fn peek(&self) {} pub fn mark(&self) {} pub fn print(&self) {} }
+impl Token { pub fn tear(&self) {} pub fn bend(&self) {} pub fn wave(&self) {} pub fn fill(&self) {} pub fn cut(&self) {} pub fn hoot(&self) {} }
+pub fn direct(x: &Token) { x.scan(); }
+pub fn a(x: impl AsRef<Token>) { x.as_ref().scan(); x.as_ref().get(); }
+pub fn b<T: AsRef<Token>>(x: T) { x.as_ref().peek(); }
+pub fn c(x: &dyn AsRef<Token>) { x.as_ref().mark(); }
+pub fn read() -> impl AsRef<Token> { Box::new(Token) }
+pub fn d() { read().as_ref().print(); }
+pub fn e(x: impl Deref<Target = Token>) { x.tear(); }
+pub fn f<T: Deref<Target = Token>>(x: T) { x.bend(); }
+pub fn g(x: &dyn Deref<Target = Token>) { x.wave(); }
+pub fn h<T>(x: T) where T: Deref<Target = Token> { x.fill(); }
+pub fn i(x: impl Into<Token>) { x.into().cut(); }
+pub trait Nest: Deref<Target = Token> {}
+pub fn j(x: &impl Nest) { x.hoot(); }
+== written types lead to the method
+= callers row @ src/lib.rs: src/lib.rs:5
+= callers peck @ src/lib.rs: src/lib.rs:7
++ callers take @ src/lib.rs: src/lib.rs:8
+? callers hold @ src/lib.rs: src/lib.rs:10
+pub struct Hen;
+impl Hen { pub fn row(&self) {} pub fn peck(&self) {} pub fn take(&self) {} pub fn hold(&self) {} }
+pub trait Crew { type Tool; fn tool(&self) -> Self::Tool; }
+pub struct Boat; impl Crew for Boat { type Tool = Hen; fn tool(&self) -> Hen { Hen } }
+pub fn a(boat: &Boat) { boat.tool().row(); }
+type Coop = std::rc::Rc<Hen>;
+pub fn b(coop: &Coop) { coop.peck(); }
+pub fn c(hen: Option<Hen>) { hen.map(|one| one.take()); }
+static HELD: std::sync::LazyLock<Hen> = std::sync::LazyLock::new(|| Hen);
+pub fn d() { HELD.hold(); }
+== a field of an outside type has a method of the same name
++ callers push @ src/lib.rs: src/lib.rs:3
+= callers size @ src/lib.rs: src/lib.rs:3
+pub struct Stack(Vec<usize>);
+impl Stack { pub fn push(&mut self, n: usize) { self.0.push(n) } pub fn size(&self) -> usize { self.0.len() } }
+pub fn extend(mut stack: Stack) { stack.push(stack.size()) }
+== an alias swaps the type arguments
+? callers impl Right.side @ src/lib.rs: src/lib.rs:7
+? callers impl Left.side @ src/lib.rs:
+pub struct Pair<A, B>(A, B);
+pub type Swap<X, Y> = Pair<Y, X>;
+pub trait First { type Item; fn first(self) -> Self::Item; }
+impl<A, B> First for Pair<A, B> { type Item = A; fn first(self) -> A { self.0 } }
+pub struct Left; impl Left { pub fn side(self) -> bool { true } }
+pub struct Right; impl Right { pub fn side(self) -> u8 { 2 } }
+pub fn read(pair: Swap<Left, Right>) -> u8 { pair.first().side() }
+== `Box` has `clone` only if its content has
+? callers clone @ src/lib.rs: src/lib.rs:3
+pub struct Data;
+impl Data { pub fn clone(&self) -> Data { Data } }
+pub fn read(data: Box<Data>) -> Data { data.clone() }
+== a wrapper without `Clone` leads to the inner `clone`
+? callers clone @ src/lib.rs: src/lib.rs:5
+= callers peek @ src/lib.rs: src/lib.rs:6
+pub struct Leaf;
+impl Leaf { pub fn clone(&self) -> Leaf { Leaf } pub fn peek(&self) {} }
+pub struct Sleeve(pub Leaf);
+impl std::ops::Deref for Sleeve { type Target = Leaf; fn deref(&self) -> &Leaf { &self.0 } }
+pub fn copy(sleeve: Sleeve) { sleeve.clone(); }
+pub fn look(sleeve: Sleeve) { sleeve.peek(); }
+== a prelude method of the wrapper comes before the method of its content
+? callers impl Inner.to_string @ src/lib.rs:
+pub struct Inner; impl Inner { pub fn to_string(&self) -> u32 { 0 } }
+pub struct Label(pub Inner);
+impl std::ops::Deref for Label { type Target = Inner; fn deref(&self) -> &Inner { &self.0 } }
+impl std::fmt::Display for Label { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) } }
+pub fn text(label: Label) -> String { label.to_string() }
+== a trait that is not in scope gives no method
+? callers extensions.impl Convert for super::Label.to_string @ src/lib.rs:
+pub struct Label;
+mod extensions { pub trait Convert { fn to_string(&self) -> u8; } impl Convert for super::Label { fn to_string(&self) -> u8 { 1 } } }
+impl std::fmt::Display for Label { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) } }
+pub fn text(label: Label) -> String { label.to_string() }
+== the type and a trait have a method of the same name
+? callers impl Count for List.tally @ src/lib.rs: src/lib.rs:4
+? callers impl List.tally @ src/lib.rs:
+? callers impl Unpack for Pouch<String>.unpack @ src/lib.rs: src/lib.rs:7
+? callers impl Pouch<u8>.unpack @ src/lib.rs:
+? callers impl Trim for Seed.prune @ src/lib.rs: src/lib.rs:10
+? callers impl Seed.prune @ src/lib.rs:
+? callers impl Lid for Tin.open @ src/lib.rs: src/lib.rs:13
+? callers impl Tin.open @ src/lib.rs:
+? callers impl Shut for Bag<String>.shut @ src/lib.rs: src/lib.rs:16
+? callers impl <T: Copy> Bag<T>.shut @ src/lib.rs:
+? callers Sift.sift @ src/lib.rs: src/lib.rs:19
+? callers impl <T: Copy> Packet<T>.sift @ src/lib.rs:
+? callers impl Key.turn @ src/lib.rs: src/lib.rs:22
+? callers impl Turn for Rc<Key>.turn @ src/lib.rs:
+? callers impl Haul for &Port.haul @ src/lib.rs: src/lib.rs:25
+? callers impl Port.haul @ src/lib.rs:
+use std::rc::Rc;
+pub struct List; impl List { pub fn tally(_: &List) {} }
+pub trait Count { fn tally(&self); } impl Count for List { fn tally(&self) {} }
+pub fn a(list: List) { list.tally(); }
+pub struct Pouch<T>(pub T); impl Pouch<u8> { pub fn unpack(&self) {} }
+pub trait Unpack { fn unpack(&self); } impl Unpack for Pouch<String> { fn unpack(&self) {} }
+pub fn b(pouch: Pouch<String>) { pouch.unpack(); }
+pub struct Seed; impl Seed { pub fn prune(&mut self) {} }
+pub trait Trim { fn prune(&self); } impl Trim for Seed { fn prune(&self) {} }
+pub fn c(mut seed: Seed) { seed.prune(); }
+pub struct Tin; impl Tin { pub fn open(&self) {} }
+pub trait Lid { fn open(&mut self); } impl Lid for Tin { fn open(&mut self) {} }
+pub fn d(tin: &mut Tin) { tin.open(); }
+pub struct Bag<T>(pub T); impl<T: Copy> Bag<T> { pub fn shut(&self) {} }
+pub trait Shut { fn shut(&self); } impl Shut for Bag<String> { fn shut(&self) {} }
+pub fn e(bag: &Bag<String>) { bag.shut(); }
+pub struct Packet<T>(pub T); impl<T: Copy> Packet<T> { pub fn sift(&self) {} }
+pub trait Sift { fn sift(&self) {} } impl<T> Sift for Packet<T> {}
+pub fn f(packet: Packet<String>) { packet.sift(); }
+pub struct Key; impl Key { pub fn turn(self: Rc<Self>) {} }
+pub trait Turn { fn turn(&self); } impl Turn for Rc<Key> { fn turn(&self) {} }
+pub fn g(key: Rc<Key>) { key.turn(); }
+pub struct Port; impl Port { pub fn haul(&mut self) {} }
+pub trait Haul { fn haul(self); } impl Haul for &Port { fn haul(self) {} }
+pub fn h(port: Port) { port.haul(); }
+== a macro of the repository writes the implementation
+? callers Ring.ring @ src/lib.rs: src/lib.rs:5
+? callers impl Bell.ring @ src/lib.rs:
+pub trait Ring { fn ring(&self) {} }
+pub struct Bell; impl Bell { pub fn ring(self) {} }
+macro_rules! imp { ($t:ty) => { impl Ring for $t {} } }
+imp!(Bell);
+pub fn a(bell: &Bell) { bell.ring(); }

@@ -1,3 +1,6 @@
-allowBuilds:
-  '@swc/core': true
-  esbuild: true
+packages:
+    - .
+
+minimumReleaseAge: 10080
+# For an urgent security fix, add exact name@version to minimumReleaseAgeExclude,
+# cite the advisory and reason in the commit, then remove it after seven days.

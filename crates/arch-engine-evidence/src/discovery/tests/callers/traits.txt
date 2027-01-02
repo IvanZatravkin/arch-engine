@@ -1,0 +1,103 @@
+== a trait of the repository on a type from outside
+? callers impl Measure for Vec<u8>.len @ src/lib.rs:
+? callers impl Parse for [u8].parse @ src/lib.rs: src/lib.rs:8
+? callers impl Grow for u64.grow @ src/lib.rs: src/lib.rs:14
+? callers impl Grow for i32.grow @ src/lib.rs:
+? callers wide.impl <T> Sip for T.sip @ src/lib.rs: src/lib.rs:18
+pub trait Measure { fn len(&self) -> usize; }
+impl Measure for Vec<u8> { fn len(&self) -> usize { 500 } }
+pub fn a(all: Vec<u8>) -> usize { all.len() }
+pub struct Bytes([u8; 2]);
+impl std::ops::Deref for Bytes { type Target = [u8; 2]; fn deref(&self) -> &[u8; 2] { &self.0 } }
+pub trait Parse { fn parse(&self) -> u8; }
+impl Parse for [u8] { fn parse(&self) -> u8 { self[0] } }
+pub fn b(bytes: Bytes) -> u8 { bytes.parse() }
+pub trait Grow { fn grow(&self, by: u64) -> u64; }
+impl Grow for u64 { fn grow(&self, by: u64) -> u64 { *self + by } }
+impl Grow for i32 { fn grow(&self, by: u64) -> u64 { by } }
+pub fn c() -> u64 {
+    let n = 1; let f = || n;
+    let x: u64 = f(); n.grow(x)
+}
+mod wide { pub trait Sip { fn sip(&self); } impl<T> Sip for T { fn sip(&self) {} } }
+use wide::Sip as _;
+pub fn d(all: Vec<u8>) { all.sip(); }
+== a bound or `dyn` may reach every implementation
+? callers impl Fire for Wood.ignite @ src/lib.rs: src/lib.rs:4 src/lib.rs:5 src/lib.rs:6 src/lib.rs:8
+? callers Fire.ignite @ src/lib.rs: src/lib.rs:4 src/lib.rs:5 src/lib.rs:6 src/lib.rs:7 src/lib.rs:8
+pub trait Fire { fn ignite(&self) {} }
+pub struct Coal; impl Fire for Coal {}
+pub struct Wood; impl Fire for Wood { fn ignite(&self) {} }
+pub fn a<T>(t: T) where T: Fire { t.ignite() }
+pub fn b(t: impl Fire) { t.ignite() }
+pub fn c(t: &dyn Fire) { t.ignite() }
+pub fn d(t: Coal) { t.ignite() }
+pub fn e(t: Wood) { t.ignite() }
+== a type parameter hides the struct of the same name, and its bound has no implementation
+? callers Ready.poll @ src/lib.rs: src/lib.rs:3 src/lib.rs:4
+? callers impl Device.poll @ src/lib.rs:
+pub struct Device; impl Device { pub fn poll(&self) -> bool { false } }
+pub trait Ready { fn poll(&self) -> u8; }
+pub fn a<Device: Ready>(device: Device) -> u8 { device.poll() }
+pub fn b(ready: &dyn Ready) -> u8 { ready.poll() }
+== an implementation for every type replaces the default
+? callers impl <T> Horn for T.beep @ src/lib.rs: src/lib.rs:4
+? callers Horn.beep @ src/lib.rs: src/lib.rs:4
+pub trait Horn { fn beep(&self) {} }
+impl<T> Horn for T { fn beep(&self) {} }
+pub struct Tug;
+pub fn a(tug: Tug) { <Tug as Horn>::beep(&tug); }
+== the argument decides between the default and the override
+? callers impl Decode<u8> for Key.decode @ src/lib.rs: src/lib.rs:6
+? callers Decode.decode @ src/lib.rs: src/lib.rs:5 src/lib.rs:6
+pub trait Decode<T> { fn decode(&self, _: T) -> u8 { 1 } }
+pub struct Key;
+impl Decode<u8> for Key { fn decode(&self, _: u8) -> u8 { 2 } }
+impl Decode<u16> for Key {}
+pub fn a(key: Key) -> u8 { key.decode(7u16) }
+pub fn b(key: Key) -> u8 { key.decode(7u8) }
+== `Box<dyn Play>` has an implementation of its own
+? callers impl Play for Box<dyn Play>.play @ src/lib.rs: src/lib.rs:3 src/lib.rs:4
+? callers impl Play for Lute.play @ src/lib.rs: src/lib.rs:3
+pub trait Play { fn play(&self); }
+pub struct Lute; impl Play for Lute { fn play(&self) {} }
+impl Play for Box<dyn Play> { fn play(&self) { (**self).play() } }
+pub fn b(play: Box<dyn Play>) { play.play(); }
+== `impl Open` hides the type behind it
+? callers impl Door.open @ src/lib.rs: src/lib.rs:6
+? callers Open.open @ src/lib.rs: src/lib.rs:2 src/lib.rs:5
+pub struct Door; impl Door { pub fn open(&self) {} }
+pub trait Open { fn open(&self) {} fn twice(&self) { self.open(); } }
+impl Open for Door {}
+pub fn new() -> impl Open { Door }
+pub fn b() { new().open(); }
+pub fn c() { Door.open(); }
+== a written coercion to `dyn` after an early return
+? callers Flag.flag @ src/lib.rs: src/lib.rs:6
+? callers impl Leaf.flag @ src/lib.rs:
+pub struct Leaf; impl Leaf { pub fn flag(&self) -> bool { false } }
+pub trait Flag { fn flag(&self) -> u8 { 1 } }
+impl Flag for Leaf {}
+pub fn a(leaf: &Option<Leaf>) -> u8 {
+    let Some(item) = leaf else { return 0 };
+    let erased: &dyn Flag = item; let check = || erased.flag();
+    check()
+}
+== an `impl` with a condition leaves the method to every type's own `to_owned`
+? callers impl <T: Copy> Bag<T>.to_owned @ src/lib.rs:
+#[derive(Clone)] pub struct Bag<T>(pub T);
+impl<T: Copy> Bag<T> { pub fn to_owned(&self) -> u8 { 1 } }
+pub fn a(bag: Bag<String>) -> Bag<String> { bag.to_owned() }
+== a standard type's own method comes before a trait of the repository
+? callers impl Plain for str.escape_unicode @ src/lib.rs:
+? callers impl Turn for f64.signum @ src/lib.rs:
+? callers impl Pairs for Option<u8>.zip @ src/lib.rs:
+pub trait Plain { fn escape_unicode(&self) -> String; }
+impl Plain for str { fn escape_unicode(&self) -> String { String::new() } }
+pub fn a(text: &str) -> usize { text.escape_unicode().count() }
+pub trait Turn { fn signum(self) -> f64; }
+impl Turn for f64 { fn signum(self) -> f64 { 0.0 } }
+pub fn b(angle: f64) -> f64 { angle.signum() }
+pub trait Pairs { fn zip(self, by: Option<u8>) -> Option<(u8, u8)>; }
+impl Pairs for Option<u8> { fn zip(self, by: Option<u8>) -> Option<(u8, u8)> { by.map(|n| (n, n)) } }
+pub fn c(all: Option<u8>, by: Option<u8>) -> Option<(u8, u8)> { all.zip(by) }

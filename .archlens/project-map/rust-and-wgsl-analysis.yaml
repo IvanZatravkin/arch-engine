@@ -1,0 +1,5 @@
+id: rust-and-wgsl-analysis
+title: Rust and WGSL analysis
+type: feature
+status: done
+description: Rust and WGSL analysis.

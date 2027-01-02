@@ -1,4 +1,16 @@
-node_modules/
-.notes/
+# Only at the root: a source folder may be called coverage, build or dist.
+/node_modules/
+/target/
+/bin/arch-engine
+/coverage/
+/out/
+/.worktrees/
 *.tgz
-coverage/
+*.log
+
+.env
+.env.*
+!.env.example
+.notes/
+.DS_Store
+__pycache__/

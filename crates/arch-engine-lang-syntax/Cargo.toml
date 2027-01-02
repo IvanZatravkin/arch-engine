@@ -1,0 +1,17 @@
+[package]
+name = "arch-engine-lang-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-engine.workspace = true
+arch-engine-types.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-ruby.workspace = true

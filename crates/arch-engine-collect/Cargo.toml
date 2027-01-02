@@ -1,0 +1,20 @@
+[package]
+name = "arch-engine-collect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-engine.workspace = true
+arch-engine-facts.workspace = true
+arch-engine-lang-rust.workspace = true
+arch-engine-lang-syntax.workspace = true
+arch-engine-lang-ts.workspace = true
+arch-engine-lang-wgsl.workspace = true
+arch-engine-lang-yaml.workspace = true
+arch-engine-tsrs.workspace = true
+arch-engine-types.workspace = true
+fancy-regex.workspace = true
+indexmap.workspace = true
+serde_json.workspace = true

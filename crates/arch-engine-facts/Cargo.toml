@@ -1,0 +1,18 @@
+[package]
+name = "arch-engine-facts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arch-engine-engine.workspace = true
+arch-engine-types.workspace = true
+arch-engine-yaml.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+regress.workspace = true
+ryu-js.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
